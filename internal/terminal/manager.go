@@ -2,6 +2,8 @@ package terminal
 
 import (
 	"bytes"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -149,6 +151,38 @@ func (manager *TerminalManager) WriteInput(termID string, payload []byte) error 
 	}
 	_, err := liveTerminal.stdinWriter.Write(payload)
 	return err
+}
+
+// ReadScrollback 返回一条终端当前的滚动缓冲快照。
+// 供 MCP 的 wssh_read_output 工具调用：AI 借此观察长任务进度，看到的就是人屏幕上的内容。
+func (manager *TerminalManager) ReadScrollback(termID string) (string, error) {
+	liveTerminal, found := manager.Get(termID)
+	if !found {
+		return "", ErrTerminalNotFound
+	}
+	liveTerminal.mu.Lock()
+	defer liveTerminal.mu.Unlock()
+	return string(liveTerminal.scrollback.Bytes()), nil
+}
+
+// ListTerminals 以可读文本列出所有存活终端及其状态，供 MCP 的 wssh_list_sessions 工具调用。
+func (manager *TerminalManager) ListTerminals() string {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if len(manager.terminals) == 0 {
+		return "no live terminals"
+	}
+	lines := make([]string, 0, len(manager.terminals))
+	for termID, liveTerminal := range manager.terminals {
+		liveTerminal.mu.Lock()
+		status := "running"
+		if liveTerminal.closed {
+			status = "closed"
+		}
+		lines = append(lines, fmt.Sprintf("%s\t%s\t%s\t%d bytes", termID, status, liveTerminal.SessionSpec.Host, liveTerminal.scrollback.Len()))
+		liveTerminal.mu.Unlock()
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Destroy 主动销毁一条终端（浏览器显式关闭会话或空闲超时）。

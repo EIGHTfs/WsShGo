@@ -45,9 +45,10 @@ func (sink *WebsocketSink) WriteBytes(payload []byte) error {
 type Router struct {
 	manager     *terminal.TerminalManager
 	authManager *auth.Manager
+	mcpHandler  http.Handler
 }
 
-// NewRouter 创建路由。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager) *Router {
-	return &Router{manager: manager, authManager: authManager}
+// NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler) *Router {
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler}
 }

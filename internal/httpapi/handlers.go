@@ -21,6 +21,10 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleTerminalWebsocket(responseWriter, request)
 	case request.URL.Path == "/api/health":
 		writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+	case request.URL.Path == "/mcp" && router.mcpHandler != nil:
+		// MCP 端点与 API/WS 共享同一进程、同一套 TerminalManager——
+		// AI 通过 MCP 发的命令和人通过浏览器发的命令落在同一条 PTY 上。
+		router.mcpHandler.ServeHTTP(responseWriter, request)
 	default:
 		http.NotFound(responseWriter, request)
 	}
