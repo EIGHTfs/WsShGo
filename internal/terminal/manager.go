@@ -1,0 +1,226 @@
+package terminal
+
+import (
+	"bytes"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"wsshgo/internal/config"
+	"wsshgo/internal/sshsvc"
+)
+
+// LiveTerminal 是一条真实运行、且寿命长于任何单个浏览器连接的 SSH PTY shell。
+// 浏览器关掉只断开 WebSocket，不会碰这里的 SSH 会话：cwd、正在跑的命令、输出都留在内存中，
+// 直到附带同一个 termID 的浏览器重新连上来（或空闲超时被回收）。
+type LiveTerminal struct {
+	ID          string
+	SessionSpec sshsvc.SessionSpec
+
+	mu           sync.Mutex
+	sshClient    *ssh.Client
+	sshSession   *ssh.Session
+	stdinWriter  interface{ Write([]byte) (int, error) }
+	scrollback   *bytes.Buffer
+	attachedConn OutputSink
+	idleTimer    *time.Timer
+	closed       bool
+}
+
+// OutputSink 是浏览器 WebSocket 的最小抽象；终端只依赖"写字节"这一个能力，
+// 便于在不启动 WebSocket 的测试里用假实现替换。
+type OutputSink interface {
+	WriteBytes(payload []byte) error
+}
+
+// TerminalManager 按 termID 管理所有存活的终端。
+// termID 由浏览器生成并保存在自己的 localStorage，重连时复用同一个 ID 就能附回原会话。
+type TerminalManager struct {
+	mu            sync.Mutex
+	terminals     map[string]*LiveTerminal
+	idleGrace     time.Duration
+	scrollbackCap int
+}
+
+// NewTerminalManager 创建终端管理器。
+// 空闲时长与缓冲上限来自配置，不在这里写死，便于调整保活行为。
+func NewTerminalManager(idleGraceSeconds int, scrollbackCapBytes int) *TerminalManager {
+	return &TerminalManager{
+		terminals:     make(map[string]*LiveTerminal),
+		idleGrace:     time.Duration(idleGraceSeconds) * time.Second,
+		scrollbackCap: scrollbackCapBytes,
+	}
+}
+
+// Create 建立一条新的 SSH 连接并启动 PTY shell，注册到 termID 下。
+// 注意：SSH 连接与浏览器连接在这里彻底分开——本方法完全不知道 WebSocket 的存在。
+func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.SessionSpec, columns int, rows int) (*LiveTerminal, error) {
+	sshClient, err := sshsvc.Dial(sessionSpec)
+	if err != nil {
+		return nil, err
+	}
+	sshSession, stdinWriter, stdoutReader, err := sshsvc.StartShell(sshClient, sessionSpec, columns, rows)
+	if err != nil {
+		sshClient.Close()
+		return nil, err
+	}
+
+	liveTerminal := &LiveTerminal{
+		ID:          termID,
+		SessionSpec: sessionSpec,
+		sshClient:   sshClient,
+		sshSession:  sshSession,
+		stdinWriter: stdinWriter,
+		scrollback:  bytes.NewBuffer(make([]byte, 0, manager.scrollbackCap)),
+	}
+
+	manager.mu.Lock()
+	manager.terminals[termID] = liveTerminal
+	manager.mu.Unlock()
+
+	// 每会话一个常驻 goroutine：持续把 SSH 输出喂进缓冲并推给当前附着的浏览器。
+	// 它不随 WebSocket 断开而退出，这是"关浏览器进程仍在跑"的关键。
+	go liveTerminal.pump(stdoutReader, manager.scrollbackCap)
+	return liveTerminal, nil
+}
+
+// Get 按 termID 取出存活终端；第二个返回值为是否找到。
+func (manager *TerminalManager) Get(termID string) (*LiveTerminal, bool) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	liveTerminal, found := manager.terminals[termID]
+	return liveTerminal, found
+}
+
+// Attach 把浏览器输出通道绑定到终端，并取消空闲回收计时。
+// 返回当前缓冲的全部历史，供新连上的浏览器一次性回放。
+func (manager *TerminalManager) Attach(termID string, sink OutputSink) ([]byte, error) {
+	liveTerminal, found := manager.Get(termID)
+	if !found {
+		return nil, ErrTerminalNotFound
+	}
+
+	liveTerminal.mu.Lock()
+	defer liveTerminal.mu.Unlock()
+	if liveTerminal.closed {
+		return nil, ErrTerminalClosed
+	}
+	if liveTerminal.idleTimer != nil {
+		liveTerminal.idleTimer.Stop()
+		liveTerminal.idleTimer = nil
+	}
+	liveTerminal.attachedConn = sink
+
+	// 回放缓冲里的内容：拷一份出来，避免调用方与后续写入共享底层数组。
+	history := append([]byte(nil), liveTerminal.scrollback.Bytes()...)
+	return history, nil
+}
+
+// Detach 解绑浏览器输出通道，并启动空闲回收计时。
+// 从此刻起终端仍在跑，但没人接收输出；超过空闲时长自动销毁，防止泄漏连接。
+func (manager *TerminalManager) Detach(termID string) {
+	liveTerminal, found := manager.Get(termID)
+	if !found {
+		return
+	}
+
+	liveTerminal.mu.Lock()
+	liveTerminal.attachedConn = nil
+	if liveTerminal.idleTimer != nil {
+		liveTerminal.idleTimer.Stop()
+	}
+	liveTerminal.idleTimer = time.AfterFunc(manager.idleGrace, func() {
+		manager.Destroy(termID)
+	})
+	liveTerminal.mu.Unlock()
+}
+
+// WriteInput 把浏览器输入写进 SSH shell 的标准输入。
+func (manager *TerminalManager) WriteInput(termID string, payload []byte) error {
+	liveTerminal, found := manager.Get(termID)
+	if !found {
+		return ErrTerminalNotFound
+	}
+	liveTerminal.mu.Lock()
+	defer liveTerminal.mu.Unlock()
+	if liveTerminal.closed || liveTerminal.stdinWriter == nil {
+		return ErrTerminalClosed
+	}
+	_, err := liveTerminal.stdinWriter.Write(payload)
+	return err
+}
+
+// Destroy 主动销毁一条终端（浏览器显式关闭会话或空闲超时）。
+func (manager *TerminalManager) Destroy(termID string) {
+	manager.mu.Lock()
+	liveTerminal, found := manager.terminals[termID]
+	if found {
+		delete(manager.terminals, termID)
+	}
+	manager.mu.Unlock()
+	if !found {
+		return
+	}
+	liveTerminal.mu.Lock()
+	liveTerminal.closed = true
+	if liveTerminal.idleTimer != nil {
+		liveTerminal.idleTimer.Stop()
+	}
+	liveTerminal.mu.Unlock()
+	liveTerminal.kill()
+}
+
+// pump 持续读取 SSH 输出：写入滚动缓冲，并推给当前附着的浏览器。
+// 缓冲采用"满了就丢弃最老一半"的策略，避免高频输出时来回裁剪。
+func (liveTerminal *LiveTerminal) pump(stdoutReader interface{ Read([]byte) (int, error) }, scrollbackCap int) {
+	readBuffer := make([]byte, config.ReadChunkBytes)
+	for {
+		bytesRead, readErr := stdoutReader.Read(readBuffer)
+		if bytesRead > 0 {
+			chunk := readBuffer[:bytesRead]
+			liveTerminal.record(chunk, scrollbackCap)
+			liveTerminal.broadcast(chunk)
+		}
+		if readErr != nil {
+			liveTerminal.kill()
+			return
+		}
+	}
+}
+
+// record 把新输出追加进滚动缓冲，超限时裁掉最老的一半。
+func (liveTerminal *LiveTerminal) record(chunk []byte, scrollbackCap int) {
+	liveTerminal.mu.Lock()
+	defer liveTerminal.mu.Unlock()
+	liveTerminal.scrollback.Write(chunk)
+	if liveTerminal.scrollback.Len() > scrollbackCap {
+		overflow := liveTerminal.scrollback.Len() - scrollbackCap
+		trimmed := append([]byte(nil), liveTerminal.scrollback.Bytes()[overflow:]...)
+		liveTerminal.scrollback.Reset()
+		liveTerminal.scrollback.Write(trimmed)
+	}
+}
+
+// broadcast 把输出推给当前附着的浏览器；没人附着时直接丢弃（缓冲已留存）。
+func (liveTerminal *LiveTerminal) broadcast(chunk []byte) {
+	liveTerminal.mu.Lock()
+	sink := liveTerminal.attachedConn
+	liveTerminal.mu.Unlock()
+	if sink != nil {
+		// 写失败不终止终端：浏览器可能正在断开，下次重连仍可从缓冲回放。
+		_ = sink.WriteBytes(chunk)
+	}
+}
+
+// kill 释放 SSH 连接与 shell。
+func (liveTerminal *LiveTerminal) kill() {
+	liveTerminal.mu.Lock()
+	if liveTerminal.sshSession != nil {
+		_ = liveTerminal.sshSession.Close()
+	}
+	if liveTerminal.sshClient != nil {
+		_ = liveTerminal.sshClient.Close()
+	}
+	liveTerminal.mu.Unlock()
+}

@@ -1,0 +1,143 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/gorilla/websocket"
+
+	"wsshgo/internal/sshsvc"
+)
+
+// ServeHTTP 分发所有请求。PoC 用标准库路由，不引第三方框架。
+func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request) {
+	switch {
+	case request.URL.Path == "/api/login" && request.Method == http.MethodPost:
+		router.handleLogin(responseWriter, request)
+	case request.URL.Path == "/api/term" && request.Method == http.MethodPost:
+		router.handleCreateTerminal(responseWriter, request)
+	case request.URL.Path == "/api/term/ws" && request.Method == http.MethodGet:
+		router.handleTerminalWebsocket(responseWriter, request)
+	case request.URL.Path == "/api/health":
+		writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+	default:
+		http.NotFound(responseWriter, request)
+	}
+}
+
+// handleLogin 校验账号密码并签发令牌。
+func (router *Router) handleLogin(responseWriter http.ResponseWriter, request *http.Request) {
+	var credentials struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(request.Body).Decode(&credentials); err != nil {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	token, ok := router.authManager.Login(credentials.Username, credentials.Password)
+	if !ok {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"token": token})
+}
+
+// handleCreateTerminal 建立一条新的 SSH 持久终端，返回 termID 供后续重连复用。
+func (router *Router) handleCreateTerminal(responseWriter http.ResponseWriter, request *http.Request) {
+	token := tokenFromRequest(request)
+	if !router.authManager.Verify(token) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var createRequest struct {
+		TermID  string             `json:"term_id"`
+		Session sshsvc.SessionSpec `json:"session"`
+		Columns int                `json:"columns"`
+		Rows    int                `json:"rows"`
+	}
+	if err := json.NewDecoder(request.Body).Decode(&createRequest); err != nil {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	if createRequest.TermID == "" {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "term_id required"})
+		return
+	}
+	if createRequest.Columns == 0 {
+		createRequest.Columns = 120
+	}
+	if createRequest.Rows == 0 {
+		createRequest.Rows = 32
+	}
+	_, err := router.manager.Create(createRequest.TermID, createRequest.Session, createRequest.Columns, createRequest.Rows)
+	if err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"term_id": createRequest.TermID, "status": "created"})
+}
+
+// handleTerminalWebsocket 处理终端 WebSocket：先回放历史，再双向转发输入与输出。
+func (router *Router) handleTerminalWebsocket(responseWriter http.ResponseWriter, request *http.Request) {
+	token := request.URL.Query().Get("token")
+	if !router.authManager.Verify(token) {
+		http.Error(responseWriter, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	termID := request.URL.Query().Get("term_id")
+	if termID == "" {
+		http.Error(responseWriter, "term_id required", http.StatusBadRequest)
+		return
+	}
+	connection, err := websocketUpgrader.Upgrade(responseWriter, request, nil)
+	if err != nil {
+		return
+	}
+	sink := &WebsocketSink{conn: connection}
+	defer connection.Close()
+
+	history, err := router.manager.Attach(termID, sink)
+	if err != nil {
+		_ = connection.WriteJSON(map[string]string{"error": err.Error()})
+		return
+	}
+	defer router.manager.Detach(termID)
+
+	// 连上第一件事：把缓冲里的历史输出整块回放给浏览器。
+	if len(history) > 0 {
+		if err := sink.WriteBytes(history); err != nil {
+			return
+		}
+	}
+
+	for {
+		messageType, payload, readErr := connection.ReadMessage()
+		if readErr != nil {
+			return
+		}
+		if messageType == websocket.BinaryMessage {
+			// 二进制帧 = 用户输入，直接写进 SSH shell。
+			if err := router.manager.WriteInput(termID, payload); err != nil {
+				_ = connection.WriteJSON(map[string]string{"error": err.Error()})
+				return
+			}
+		}
+	}
+}
+
+// tokenFromRequest 从 Authorization 头或查询参数里取令牌。
+func tokenFromRequest(request *http.Request) string {
+	authorization := request.Header.Get("Authorization")
+	if strings.HasPrefix(authorization, "Bearer ") {
+		return strings.TrimPrefix(authorization, "Bearer ")
+	}
+	return request.URL.Query().Get("token")
+}
+
+func writeJSON(responseWriter http.ResponseWriter, statusCode int, payload interface{}) {
+	responseWriter.Header().Set("Content-Type", "application/json")
+	responseWriter.WriteHeader(statusCode)
+	_ = json.NewEncoder(responseWriter).Encode(payload)
+}

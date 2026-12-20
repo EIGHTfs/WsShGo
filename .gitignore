@@ -1,0 +1,12 @@
+# 编译产物
+/wsshgo
+*.exe
+/bin/
+
+# 运行时数据（SQLite、凭据、会话缓冲）
+/data/
+*.db
+
+# 日志与临时文件
+*.log
+.DS_Store
