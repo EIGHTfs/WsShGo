@@ -9,6 +9,7 @@ import (
 
 	"wsshgo/internal/auth"
 	"wsshgo/internal/terminal"
+	"wsshgo/internal/trace"
 )
 
 const (
@@ -46,9 +47,10 @@ type Router struct {
 	manager     *terminal.TerminalManager
 	authManager *auth.Manager
 	mcpHandler  http.Handler
+	recorder    *trace.Recorder
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler) *Router {
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler}
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder) *Router {
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder}
 }

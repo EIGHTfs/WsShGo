@@ -10,7 +10,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"wsshgo/internal/config"
+	"wsshgo/internal/guard"
 	"wsshgo/internal/sshsvc"
+	"wsshgo/internal/trace"
 )
 
 // LiveTerminal 是一条真实运行、且寿命长于任何单个浏览器连接的 SSH PTY shell。
@@ -28,6 +30,7 @@ type LiveTerminal struct {
 	attachedConn OutputSink
 	idleTimer    *time.Timer
 	closed       bool
+	collector    *commandCollector
 }
 
 // OutputSink 是浏览器 WebSocket 的最小抽象；终端只依赖"写字节"这一个能力，
@@ -43,6 +46,23 @@ type TerminalManager struct {
 	terminals     map[string]*LiveTerminal
 	idleGrace     time.Duration
 	scrollbackCap int
+	recorder      *trace.Recorder
+	guard         *guard.Guard
+}
+
+// SetGuard 绑定命令拦截器；nil 表示不拦截。
+func (manager *TerminalManager) SetGuard(commandGuard *guard.Guard) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.guard = commandGuard
+}
+
+// SetRecorder 绑定轨迹录制器；nil 表示关闭录制。
+// 独立方法而非构造参数：录制是可插拔能力，开关不影响会话核心。
+func (manager *TerminalManager) SetRecorder(recorder *trace.Recorder) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.recorder = recorder
 }
 
 // NewTerminalManager 创建终端管理器。
@@ -68,6 +88,10 @@ func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.Session
 		return nil, err
 	}
 
+	manager.mu.Lock()
+	recorder := manager.recorder
+	hostLabel := fmt.Sprintf("%s@%s:%d", sessionSpec.Username, sessionSpec.Host, sessionSpec.Port)
+	manager.mu.Unlock()
 	liveTerminal := &LiveTerminal{
 		ID:          termID,
 		SessionSpec: sessionSpec,
@@ -75,6 +99,7 @@ func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.Session
 		sshSession:  sshSession,
 		stdinWriter: stdinWriter,
 		scrollback:  bytes.NewBuffer(make([]byte, 0, manager.scrollbackCap)),
+		collector:   newCommandCollector(recorder, termID, hostLabel),
 	}
 
 	manager.mu.Lock()
@@ -138,12 +163,34 @@ func (manager *TerminalManager) Detach(termID string) {
 	liveTerminal.mu.Unlock()
 }
 
-// WriteInput 把浏览器输入写进 SSH shell 的标准输入。
+// WriteInput 把输入写进 SSH shell，默认标记为人类操作。
+// 保留旧签名，兼容现有调用方。
 func (manager *TerminalManager) WriteInput(termID string, payload []byte) error {
+	return manager.WriteInputWithActor(termID, payload, "human")
+}
+
+// WriteInputWithActor 按来源标记写入输入，同时喂给轨迹收集器。
+// actor 区分人/MCP，是轨迹里"谁发的命令"的来源。
+func (manager *TerminalManager) WriteInputWithActor(termID string, payload []byte, actor string) error {
 	liveTerminal, found := manager.Get(termID)
 	if !found {
 		return ErrTerminalNotFound
 	}
+
+	// 拦截在写 shell 之前：命中规则的命令不送达远端，同时留一条 rejected 轨迹。
+	manager.mu.Lock()
+	commandGuard := manager.guard
+	recorder := manager.recorder
+	manager.mu.Unlock()
+	commandText := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(payload), "\r", ""), "\n", ""))
+	if commandGuard != nil && commandText != "" {
+		if ruleID, reason, blocked := commandGuard.Check(commandText); blocked {
+			manager.recordRejected(recorder, liveTerminal, actor, commandText, ruleID, reason)
+			return fmt.Errorf("%w: %s", ErrDangerousCommand, reason)
+		}
+	}
+
+	liveTerminal.collector.onInput(payload, actor)
 	liveTerminal.mu.Lock()
 	defer liveTerminal.mu.Unlock()
 	if liveTerminal.closed || liveTerminal.stdinWriter == nil {
@@ -151,6 +198,21 @@ func (manager *TerminalManager) WriteInput(termID string, payload []byte) error 
 	}
 	_, err := liveTerminal.stdinWriter.Write(payload)
 	return err
+}
+
+// recordRejected 把被拦截的命令记成轨迹，方便事后看到"谁试过什么、为何被拦"。
+func (manager *TerminalManager) recordRejected(recorder *trace.Recorder, liveTerminal *LiveTerminal, actor string, command string, ruleID string, reason string) {
+	if recorder == nil {
+		return
+	}
+	_, _ = recorder.Append(trace.TraceRecord{
+		TermID:    liveTerminal.ID,
+		Host:      fmt.Sprintf("%s@%s:%d", liveTerminal.SessionSpec.Username, liveTerminal.SessionSpec.Host, liveTerminal.SessionSpec.Port),
+		Actor:     actor,
+		Command:   command,
+		Rejected:  true,
+		BlockRule: ruleID + ": " + reason,
+	})
 }
 
 // ReadScrollback 返回一条终端当前的滚动缓冲快照。
@@ -215,6 +277,8 @@ func (liveTerminal *LiveTerminal) pump(stdoutReader interface{ Read([]byte) (int
 			chunk := readBuffer[:bytesRead]
 			liveTerminal.record(chunk, scrollbackCap)
 			liveTerminal.broadcast(chunk)
+			// 输出旁路喂给轨迹收集器；录制关闭时是空操作。
+			liveTerminal.collector.onOutput(chunk)
 		}
 		if readErr != nil {
 			liveTerminal.kill()

@@ -3,11 +3,13 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gorilla/websocket"
 
 	"wsshgo/internal/sshsvc"
+	"wsshgo/internal/trace"
 )
 
 // ServeHTTP 分发所有请求。PoC 用标准库路由，不引第三方框架。
@@ -21,6 +23,8 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleTerminalWebsocket(responseWriter, request)
 	case request.URL.Path == "/api/health":
 		writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+	case request.URL.Path == "/api/traces" && request.Method == http.MethodGet:
+		router.handleQueryTraces(responseWriter, request)
 	case request.URL.Path == "/mcp" && router.mcpHandler != nil:
 		// MCP 端点与 API/WS 共享同一进程、同一套 TerminalManager——
 		// AI 通过 MCP 发的命令和人通过浏览器发的命令落在同一条 PTY 上。
@@ -138,6 +142,39 @@ func tokenFromRequest(request *http.Request) string {
 		return strings.TrimPrefix(authorization, "Bearer ")
 	}
 	return request.URL.Query().Get("token")
+}
+
+// handleQueryTraces 按 term_id/actor/since 筛选轨迹，供人与 AI 查询操作历史。
+func (router *Router) handleQueryTraces(responseWriter http.ResponseWriter, request *http.Request) {
+	token := tokenFromRequest(request)
+	if !router.authManager.Verify(token) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if router.recorder == nil {
+		writeJSON(responseWriter, http.StatusOK, map[string]interface{}{"traces": []interface{}{}})
+		return
+	}
+	query := request.URL.Query()
+	limitValue := query.Get("limit")
+	limit := 0
+	if limitValue != "" {
+		if parsed, err := strconv.Atoi(limitValue); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	filter := trace.QueryFilter{
+		TermID: query.Get("term_id"),
+		Actor:  query.Get("actor"),
+		Since:  query.Get("since"),
+		Limit:  limit,
+	}
+	records, err := router.recorder.Query(filter)
+	if err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]interface{}{"traces": records})
 }
 
 func writeJSON(responseWriter http.ResponseWriter, statusCode int, payload interface{}) {

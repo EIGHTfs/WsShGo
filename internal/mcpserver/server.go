@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -9,12 +10,16 @@ import (
 
 	"wsshgo/internal/sshsvc"
 	"wsshgo/internal/terminal"
+	"wsshgo/internal/trace"
 )
+
+// traceQueryDefaultLimit 限制 MCP 轨迹查询返回条数：避免长会话把工具结果撑爆。
+const traceQueryDefaultLimit = 50
 
 // NewHandler 创建 MCP Server 并返回一个可直接挂到 HTTP router 的 handler。
 // 工具底层直接调用 TerminalManager，与浏览器 WebSocket 共享同一套会话状态——
 // 这正是"AI 和人看同一块终端"的关键：两边操作的是同一个 termID 的同一条 PTY。
-func NewHandler(manager *terminal.TerminalManager) *server.StreamableHTTPServer {
+func NewHandler(manager *terminal.TerminalManager, recorder *trace.Recorder) *server.StreamableHTTPServer {
 	mcpServer := server.NewMCPServer(
 		"wsshgo",
 		"0.1.0",
@@ -67,7 +72,7 @@ func NewHandler(manager *terminal.TerminalManager) *server.StreamableHTTPServer 
 			if termID == "" {
 				return mcp.NewToolResultError("term_id is required"), nil
 			}
-			if err := manager.WriteInput(termID, []byte(data)); err != nil {
+			if err := manager.WriteInputWithActor(termID, []byte(data), "ai:mcp"); err != nil {
 				return mcp.NewToolResultError("send input failed: " + err.Error()), nil
 			}
 			return mcp.NewToolResultText("input sent to " + termID), nil
@@ -115,6 +120,34 @@ func NewHandler(manager *terminal.TerminalManager) *server.StreamableHTTPServer 
 			}
 			manager.Destroy(termID)
 			return mcp.NewToolResultText("session " + termID + " closed"), nil
+		},
+	)
+
+	// 查询 SSH 操作轨迹：AI 可核对人/AI 各自发过的命令及结果。
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_read_trace",
+			mcp.WithDescription("Query SSH operation traces. Filter by term_id/actor; returns newest first."),
+			mcp.WithString("term_id", mcp.Description("Filter by terminal id.")),
+			mcp.WithString("actor", mcp.Description("Filter by actor: human or ai:mcp.")),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if recorder == nil {
+				return mcp.NewToolResultText("tracing disabled"), nil
+			}
+			arguments := request.GetArguments()
+			records, err := recorder.Query(trace.QueryFilter{
+				TermID: stringArgument(arguments, "term_id"),
+				Actor:  stringArgument(arguments, "actor"),
+				Limit:  traceQueryDefaultLimit,
+			})
+			if err != nil {
+				return mcp.NewToolResultError("query traces failed: " + err.Error()), nil
+			}
+			encoded, err := json.Marshal(records)
+			if err != nil {
+				return mcp.NewToolResultError("encode traces failed: " + err.Error()), nil
+			}
+			return mcp.NewToolResultText(string(encoded)), nil
 		},
 	)
 

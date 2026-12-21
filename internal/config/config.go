@@ -19,6 +19,13 @@ const (
 	// 登录令牌的有效时长。
 	// 取值理由：PoC 场景够用；过期后需重新登录。
 	TokenTTLSeconds = 24 * 60 * 60
+
+	// 轨迹文件默认目录名（相对数据目录）。
+	// 取值理由：轨迹与凭据/库同放本地数据根，避免 CIFS 文件锁问题。
+	TraceSubdirectory = "traces"
+
+	// 拦截器规则文件名（位于轨迹目录下）。
+	GuardRulesFileName = "guard-rules.json"
 )
 
 // Config 是进程启动时从环境变量读取的运行配置。
