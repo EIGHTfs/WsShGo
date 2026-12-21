@@ -1,0 +1,72 @@
+// 与后端 /api/term、/api/login 的 JSON 契约一一对应，字段名不做前端侧改写。
+export interface LoginResponse {
+  token: string;
+}
+
+export interface SessionSpec {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  private_key_path: string;
+  term: string;
+}
+
+export interface TermCreateRequest {
+  term_id: string;
+  session: SessionSpec;
+  columns: number;
+  rows: number;
+}
+
+export interface TerminalCreateResponse {
+  term_id: string;
+  status: string;
+}
+
+// 服务端持久化的会话元数据，对应 GET /api/terms。
+// 所有浏览器共享这一份列表，不再依赖各浏览器 localStorage。
+export interface StoredSession {
+  term_id: string;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: string;
+  private_key_path: string;
+  term: string;
+  status: string;
+  created_at: string;
+}
+
+// 网关本机系统状态，对应 GET /api/system/stats。
+export interface SystemStats {
+  cpu_percent: number;
+  cpu_cores: number;
+  memory_percent: number;
+  memory_used_bytes: number;
+  memory_total_bytes: number;
+  disk_percent: number;
+  disk_used_bytes: number;
+  disk_total_bytes: number;
+  disk_path: string;
+  load_average: number[];
+}
+
+// 一条 SSH 操作轨迹，对应 GET /api/traces。
+export interface TraceRecord {
+  trace_id: string;
+  term_id: string;
+  host: string;
+  actor: string;
+  command: string;
+  cwd: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  exit_code: number;
+  stdout: string;
+  rejected?: boolean;
+  block_rule?: string;
+  seq: number;
+  chain_hash: string;
+}

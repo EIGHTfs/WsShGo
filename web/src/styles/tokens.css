@@ -1,0 +1,92 @@
+/* 全局 reset：浏览器默认 body 有 8px 外边距，会让 100vh 的页面多出 16px 产生滚动条。
+   所有页面统一归零外边距 + border-box，从根源消除"内容能放下却要滚动"的问题。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+#root {
+  height: 100%;
+}
+/* 主应用根容器必须锁在视口内：任何 100vh 容器不再因内容溢出产生整页滚动条。 */
+body {
+  overflow: hidden;
+}
+
+/* WsShGo 设计 token —— 唯一权威，React 组件与 Web Components 都引用。
+   值来自 design/tokens.css（已确认的 PVE 风格：wsctl 深蓝灰基底 + 8087 终端蓝 + 8080 冷灰层级）。
+   ⚠️ WC 内令牌 fallback 必须与本文件同步，否则"单独打开"与"嵌入"颜色不一致。 */
+:root {
+  /* 来自 wsctl：深蓝灰三档表面，PVE 式专业克制 */
+  --wssh-bg: #0b1220;
+  --wssh-surface: #121a2b;
+  --wssh-surface-2: #0e1626;
+  --wssh-line: #22304a;
+  --wssh-line-subtle: #2b3b58;
+
+  /* 来自 8087：终端蓝强调，核验对比度 5.29:1 */
+  --wssh-accent: #1a6fb3;
+  --wssh-accent-hover: #2a86cf;
+  --wssh-accent-ink: #ffffff;
+  --wssh-accent-soft: #1a6fb324;
+  --wssh-highlight: #4f9cf9;
+
+  /* 文本层级 */
+  --wssh-fg: #e6edf7;
+  --wssh-muted: #8ea0bb;
+  --wssh-success: #47c78a;
+  --wssh-warning: #e7b04b;
+  --wssh-danger: #f05d5e;
+
+  /* 字体：中文无衬线 + 终端等宽（wsctl 规范） */
+  --wssh-font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", system-ui, sans-serif;
+  --wssh-font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* 字号阶梯 1.25，一屏 ≤4 档 */
+  --wssh-text-xs: 12px;
+  --wssh-text-sm: 13px;
+  --wssh-text-md: 15px;
+  --wssh-text-lg: 20px;
+  --wssh-text-xl: 28px;
+
+  /* 间距 4/8 倍数 */
+  --wssh-space-2: 8px;
+  --wssh-space-3: 12px;
+  --wssh-space-4: 16px;
+  --wssh-space-5: 24px;
+  --wssh-space-6: 32px;
+
+  /* 形状与动效：PVE 偏克制，小圆角 + 细边 */
+  --wssh-radius: 6px;
+  --wssh-radius-sm: 4px;
+  --wssh-shadow-card: 0 8px 24px rgb(0 0 0 / 0.32);
+  --wssh-focus-ring: 2px solid var(--wssh-highlight);
+  --wssh-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --wssh-dur-press: 120ms;
+  --wssh-dur-switch: 200ms;
+
+  color-scheme: dark;
+}
+
+/* 浅色主题：与 wsctl 同款切换方式 */
+:root[data-theme="light"] {
+  --wssh-bg: #eef2f8;
+  --wssh-surface: #ffffff;
+  --wssh-surface-2: #f7f9fc;
+  --wssh-line: #cfd8e6;
+  --wssh-line-subtle: #dde4ee;
+  --wssh-fg: #152033;
+  --wssh-muted: #5e6f88;
+  --wssh-accent: #2f6fd0;
+  --wssh-accent-hover: #1d56ad;
+  --wssh-accent-ink: #ffffff;
+  --wssh-accent-soft: #2f6fd01a;
+  --wssh-highlight: #2f6fd0;
+  color-scheme: light;
+}

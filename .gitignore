@@ -2,6 +2,7 @@
 /wsshgo
 *.exe
 /bin/
+web/dist/
 
 # 运行时数据（SQLite、凭据、会话缓冲）
 /data/

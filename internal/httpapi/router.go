@@ -2,6 +2,10 @@ package httpapi
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,6 +15,9 @@ import (
 	"wsshgo/internal/terminal"
 	"wsshgo/internal/trace"
 )
+
+// 静态资源的缓存策略：带 hash 的文件名可长缓存，HTML 入口必须禁缓存。
+const staticCacheMaxAgeSeconds = 31536000
 
 const (
 	// WebSocket 读写缓冲大小。
@@ -48,9 +55,44 @@ type Router struct {
 	authManager *auth.Manager
 	mcpHandler  http.Handler
 	recorder    *trace.Recorder
+	diskPath    string
+	webDir      string
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder) *Router {
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder}
+// diskPath 是数据目录所在路径，系统状态接口用它查磁盘占用。
+// webDir 是前端构建产物目录；由本服务直接托管，前端与 API 同源，无需反向代理。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string) *Router {
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir}
+}
+
+// serveFrontend 托管前端静态资源并做 SPA 回退。
+// 单一服务同源托管是部署简化关键：前端 API 走相对路径，不需要 nginx/CORS 反代。
+func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request *http.Request) bool {
+	if router.webDir == "" {
+		return false
+	}
+	// 清理路径并校验越界：只服务 webDir 下的文件。
+	// 根路径清理后为 "."，属于合法请求，交给后面的 index.html 回退处理。
+	requestedPath := filepath.Clean(strings.TrimPrefix(request.URL.Path, "/"))
+	if requestedPath == ".." || strings.HasPrefix(requestedPath, ".."+string(filepath.Separator)) {
+		return false
+	}
+	filePath := filepath.Join(router.webDir, requestedPath)
+	fileInfo, err := os.Stat(filePath)
+	if err != nil || fileInfo.IsDir() {
+		// 非文件路径回退到 index.html（SPA 客户端路由）。
+		filePath = filepath.Join(router.webDir, "index.html")
+		if _, err := os.Stat(filePath); err != nil {
+			return false
+		}
+		responseWriter.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	} else if strings.HasSuffix(filePath, ".html") {
+		responseWriter.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	} else {
+		// Vite 产物文件名带内容 hash，可长缓存；版本变更即新文件名。
+		responseWriter.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(staticCacheMaxAgeSeconds)+", immutable")
+	}
+	http.ServeFile(responseWriter, request, filePath)
+	return true
 }

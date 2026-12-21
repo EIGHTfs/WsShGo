@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"wsshgo/internal/sshsvc"
+	"wsshgo/internal/systemstats"
 	"wsshgo/internal/trace"
 )
 
@@ -19,18 +20,25 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleLogin(responseWriter, request)
 	case request.URL.Path == "/api/term" && request.Method == http.MethodPost:
 		router.handleCreateTerminal(responseWriter, request)
+	case request.URL.Path == "/api/terms" && request.Method == http.MethodGet:
+		router.handleListTerminals(responseWriter, request)
 	case request.URL.Path == "/api/term/ws" && request.Method == http.MethodGet:
 		router.handleTerminalWebsocket(responseWriter, request)
 	case request.URL.Path == "/api/health":
 		writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
 	case request.URL.Path == "/api/traces" && request.Method == http.MethodGet:
 		router.handleQueryTraces(responseWriter, request)
+	case request.URL.Path == "/api/system/stats" && request.Method == http.MethodGet:
+		router.handleSystemStats(responseWriter, request)
 	case request.URL.Path == "/mcp" && router.mcpHandler != nil:
 		// MCP 端点与 API/WS 共享同一进程、同一套 TerminalManager——
 		// AI 通过 MCP 发的命令和人通过浏览器发的命令落在同一条 PTY 上。
 		router.mcpHandler.ServeHTTP(responseWriter, request)
 	default:
-		http.NotFound(responseWriter, request)
+		// 非 API 请求交给前端静态托管；前端与 API 同源，无需反向代理。
+		if !router.serveFrontend(responseWriter, request) {
+			http.NotFound(responseWriter, request)
+		}
 	}
 }
 
@@ -85,6 +93,16 @@ func (router *Router) handleCreateTerminal(responseWriter http.ResponseWriter, r
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, map[string]string{"term_id": createRequest.TermID, "status": "created"})
+}
+
+// handleListTerminals 返回服务端持久化的会话列表，所有浏览器共享。
+func (router *Router) handleListTerminals(responseWriter http.ResponseWriter, request *http.Request) {
+	token := tokenFromRequest(request)
+	if !router.authManager.Verify(token) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]interface{}{"terms": router.manager.ListStoredSessions()})
 }
 
 // handleTerminalWebsocket 处理终端 WebSocket：先回放历史，再双向转发输入与输出。
@@ -175,6 +193,21 @@ func (router *Router) handleQueryTraces(responseWriter http.ResponseWriter, requ
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, map[string]interface{}{"traces": records})
+}
+
+// handleSystemStats 返回网关本机 CPU/内存/磁盘/负载，供前端状态面板显示。
+func (router *Router) handleSystemStats(responseWriter http.ResponseWriter, request *http.Request) {
+	token := tokenFromRequest(request)
+	if !router.authManager.Verify(token) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	snapshot, err := systemstats.Collect(router.diskPath)
+	if err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, snapshot)
 }
 
 func writeJSON(responseWriter http.ResponseWriter, statusCode int, payload interface{}) {

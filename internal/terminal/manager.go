@@ -11,6 +11,7 @@ import (
 
 	"wsshgo/internal/config"
 	"wsshgo/internal/guard"
+	"wsshgo/internal/sessionstore"
 	"wsshgo/internal/sshsvc"
 	"wsshgo/internal/trace"
 )
@@ -48,6 +49,14 @@ type TerminalManager struct {
 	scrollbackCap int
 	recorder      *trace.Recorder
 	guard         *guard.Guard
+	store         *sessionstore.Store
+}
+
+// SetStore 绑定会话元数据持久化存储；所有浏览器共享这份列表。
+func (manager *TerminalManager) SetStore(store *sessionstore.Store) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.store = store
 }
 
 // SetGuard 绑定命令拦截器；nil 表示不拦截。
@@ -104,7 +113,26 @@ func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.Session
 
 	manager.mu.Lock()
 	manager.terminals[termID] = liveTerminal
+	store := manager.store
 	manager.mu.Unlock()
+
+	// 会话元数据落盘：所有浏览器共享同一份列表，不再依赖某个浏览器的 localStorage。
+	// 只存展示与重连所需字段；密码不落盘。
+	if store != nil {
+		authType := "private_key"
+		if sessionSpec.Password != "" && sessionSpec.PrivateKeyPath == "" {
+			authType = "password"
+		}
+		port := sessionSpec.Port
+		if port == 0 {
+			port = 22
+		}
+		_ = store.Add(sessionstore.StoredSession{
+			TermID: termID, Host: sessionSpec.Host, Port: port,
+			Username: sessionSpec.Username, AuthType: authType,
+			PrivateKeyPath: sessionSpec.PrivateKeyPath, Term: sessionSpec.Term, Status: "active",
+		})
+	}
 
 	// 每会话一个常驻 goroutine：持续把 SSH 输出喂进缓冲并推给当前附着的浏览器。
 	// 它不随 WebSocket 断开而退出，这是"关浏览器进程仍在跑"的关键。
@@ -251,10 +279,14 @@ func (manager *TerminalManager) ListTerminals() string {
 func (manager *TerminalManager) Destroy(termID string) {
 	manager.mu.Lock()
 	liveTerminal, found := manager.terminals[termID]
-	if found {
-		delete(manager.terminals, termID)
-	}
+	store := manager.store
+	delete(manager.terminals, termID)
 	manager.mu.Unlock()
+
+	// 无论内存里有没有，都从持久化列表删除：保证"关闭会话"在所有浏览器一致生效。
+	if store != nil {
+		_ = store.Remove(termID)
+	}
 	if !found {
 		return
 	}
@@ -265,6 +297,18 @@ func (manager *TerminalManager) Destroy(termID string) {
 	}
 	liveTerminal.mu.Unlock()
 	liveTerminal.kill()
+}
+
+// ListStoredSessions 返回持久化的会话列表，供 HTTP API 给所有浏览器共享。
+// 与 ListTerminals（内存存活列表）不同：这里即使服务重启后也能列出已保存的连接。
+func (manager *TerminalManager) ListStoredSessions() []sessionstore.StoredSession {
+	manager.mu.Lock()
+	store := manager.store
+	manager.mu.Unlock()
+	if store == nil {
+		return []sessionstore.StoredSession{}
+	}
+	return store.List()
 }
 
 // pump 持续读取 SSH 输出：写入滚动缓冲，并推给当前附着的浏览器。

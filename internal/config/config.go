@@ -35,6 +35,7 @@ type Config struct {
 	AdminUser   string
 	AdminPass   string
 	TokenSecret string
+	WebDir      string
 }
 
 // Load 读取运行配置，未设置的地方用默认值补齐。
@@ -46,6 +47,7 @@ func Load() Config {
 		AdminUser:   envOrDefault("WSSHGO_ADMIN_USER", "admin"),
 		AdminPass:   envOrDefault("WSSHGO_ADMIN_PASS", "wsshgo-poc"),
 		TokenSecret: os.Getenv("WSSHGO_TOKEN_SECRET"),
+		WebDir:      envOrDefault("WSSHGO_WEB_DIR", "./web/dist"),
 	}
 }
 

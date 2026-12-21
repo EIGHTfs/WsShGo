@@ -1,0 +1,128 @@
+import { useEffect, useState } from "react";
+import type { SystemStats } from "../core/types";
+import { getSystemStats } from "../core/api";
+
+// 具名常量：状态刷新间隔与字节换算，集中定义避免散落魔数。
+const STATS_REFRESH_MS = 5000;
+const BYTES_PER_GIGABYTE = 1024 * 1024 * 1024;
+
+// 把字节数格式化成 GB 文本，供内存/磁盘容量显示。
+function formatGigabytes(byteCount: number): string {
+  return `${(byteCount / BYTES_PER_GIGABYTE).toFixed(1)} GB`;
+}
+
+// 进度条：PVE 风格细条，颜色按占用率分级（绿/黄/红）。
+function MeterBar({ percent }: { percent: number }) {
+  const level = percent >= 85 ? "var(--wssh-danger)" : percent >= 65 ? "var(--wssh-warning)" : "var(--wssh-accent)";
+  return (
+    <div
+      style={{
+        height: "6px",
+        borderRadius: "var(--wssh-radius-sm)",
+        background: "var(--wssh-surface-2)",
+        overflow: "hidden",
+      }}
+    >
+      <div style={{ width: `${Math.min(percent, 100)}%`, height: "100%", background: level }} />
+    </div>
+  );
+}
+
+// SystemPanel 显示网关本机 CPU/内存/磁盘/负载。
+// compact=true 时用于空状态的横向宽条，false 时用于会话页右侧竖栏。
+export default function SystemPanel({ compact = false, isNarrow = false }: { compact?: boolean; isNarrow?: boolean }) {
+  const [stats, setStats] = useState<SystemStats | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      getSystemStats()
+        .then((value) => {
+          if (active) {
+            setStats(value);
+          }
+        })
+        .catch(() => {
+          // 采集失败时保留上一次数据，不打断界面。
+        });
+    };
+    load();
+    const timer = window.setInterval(load, STATS_REFRESH_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  if (!stats) {
+    return <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>正在读取系统状态…</div>;
+  }
+
+  const rows = [
+    { label: "CPU", value: `${stats.cpu_percent.toFixed(0)}%`, sub: `${stats.cpu_cores} 核`, percent: stats.cpu_percent },
+    {
+      label: "内存",
+      value: `${stats.memory_percent.toFixed(0)}%`,
+      sub: `${formatGigabytes(stats.memory_used_bytes)} / ${formatGigabytes(stats.memory_total_bytes)}`,
+      percent: stats.memory_percent,
+    },
+    {
+      label: "磁盘",
+      value: `${stats.disk_percent.toFixed(0)}%`,
+      sub: `${formatGigabytes(stats.disk_used_bytes)} / ${formatGigabytes(stats.disk_total_bytes)}`,
+      percent: stats.disk_percent,
+    },
+  ];
+
+  if (compact) {
+    return (
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: isNarrow ? "1fr" : "repeat(3, 1fr)",
+          gap: "var(--wssh-space-4)",
+          border: "1px solid var(--wssh-line)",
+          borderRadius: "var(--wssh-radius)",
+          background: "var(--wssh-surface)",
+          padding: "var(--wssh-space-4)",
+          width: "min(720px, 100%)",
+        }}
+      >
+        {rows.map((row) => (
+          <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
+              <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
+              <span style={{ color: "var(--wssh-fg)" }}>{row.value}</span>
+            </div>
+            <MeterBar percent={row.percent} />
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
+          </div>
+        ))}
+        <div style={{ gridColumn: "1 / -1", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+          负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "grid", gap: "var(--wssh-space-4)", padding: "var(--wssh-space-4)" }}>
+      <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
+        系统状态
+      </div>
+      {rows.map((row) => (
+        <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
+            <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
+            <span>{row.value}</span>
+          </div>
+          <MeterBar percent={row.percent} />
+          <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
+        </div>
+      ))}
+      <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+        负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,86 @@
+import type {
+  LoginResponse,
+  TerminalCreateResponse,
+  TermCreateRequest,
+  SystemStats,
+  TraceRecord,
+  StoredSession,
+} from "./types";
+import { getToken } from "./auth";
+import { withVersion } from "./version";
+
+// 运行时配置由 index.html 引入的 /config.js 注入；未注入时走同源相对地址。
+const runtimeConfig = (
+  window as Window & { __WEBSSH_CONFIG__?: { apiBase?: string } }
+).__WEBSSH_CONFIG__;
+const API_BASE = runtimeConfig?.apiBase ?? "";
+
+async function postJson<TResponse>(path: string, body: unknown): Promise<TResponse> {
+  const token = getToken();
+  const response = await fetch(withVersion(`${API_BASE}${path}`), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      // 登录接口没有 token 也不校验；其它接口靠这里带上的令牌通过鉴权。
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`${path} 请求失败: HTTP ${response.status}`);
+  }
+  return (await response.json()) as TResponse;
+}
+
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  return postJson<LoginResponse>("/api/login", { username, password });
+}
+
+export async function createTerminal(request: TermCreateRequest): Promise<TerminalCreateResponse> {
+  return postJson<TerminalCreateResponse>("/api/term", request);
+}
+
+export async function getHealth(): Promise<unknown> {
+  const response = await fetch(withVersion(`${API_BASE}/api/health`));
+  if (!response.ok) {
+    throw new Error(`/api/health 请求失败: HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+// 带令牌的 GET 请求：系统状态与轨迹查询都需要登录态。
+async function getAuthenticated<T>(path: string): Promise<T> {
+  const token = getToken();
+  const response = await fetch(withVersion(`${API_BASE}${path}`), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new Error(`request failed: HTTP ${response.status}`);
+  }
+  return await response.json();
+}
+
+// 服务端持久化的会话列表：所有浏览器共享，MCP 建的连接前端也能看见。
+export async function getTerminals(): Promise<StoredSession[]> {
+  const result = await getAuthenticated<{ terms: StoredSession[] }>("/api/terms");
+  return result.terms;
+}
+
+// 网关本机状态，供空状态与会话页的状态面板显示。
+export async function getSystemStats(): Promise<SystemStats> {
+  return await getAuthenticated<SystemStats>("/api/system/stats");
+}
+
+// 查询 SSH 操作轨迹，支持按会话与 actor 过滤。
+export async function getTraces(termId: string, actor: string): Promise<TraceRecord[]> {
+  const parameters = new URLSearchParams();
+  if (termId) {
+    parameters.set("term_id", termId);
+  }
+  if (actor) {
+    parameters.set("actor", actor);
+  }
+  parameters.set("limit", "200");
+  const result = await getAuthenticated<{ traces: TraceRecord[] }>(`/api/traces?${parameters.toString()}`);
+  return result.traces;
+}

@@ -1,0 +1,520 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DetailedHTMLProps,
+  type HTMLAttributes,
+  type RefObject,
+} from "react";
+import { createTerminal, getTerminals, login } from "../core/api";
+import { getToken, setToken } from "../core/auth";
+import type { SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
+import ConnectionDialog, { type ConnectionSubmitDetail } from "./ConnectionDialog";
+import SystemPanel from "./SystemPanel";
+import TerminalView from "./TerminalView";
+import TracePanel from "./TracePanel";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  CloseIcon,
+  HistoryIcon,
+  KeyboardIcon,
+  PlugIcon,
+  PlusIcon,
+  SearchIcon,
+  ServerIcon,
+  SettingsIcon,
+  TerminalIcon,
+  UserIcon,
+} from "./Icons";
+
+const TERMINAL_COLUMNS = 80;
+const TERMINAL_ROWS = 24;
+const DEFAULT_TERM = "xterm-256color";
+const EMPTY_PRIVATE_KEY_PATH = "";
+const NARROW_LAYOUT_BREAKPOINT = 900;
+const SESSIONS_REFRESH_MS = 2000;
+
+type LoginSubmitDetail = { username: string; password: string };
+type SessionEntry = StoredSession;
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      "wssh-login": DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>;
+    }
+  }
+}
+
+function normalizeConnectionDetail(detail: ConnectionSubmitDetail): SessionSpec {
+  return {
+    host: detail.host ?? "",
+    port: detail.port ?? 22,
+    username: detail.username ?? "",
+    password: detail.authType === "password" ? detail.password ?? "" : EMPTY_PRIVATE_KEY_PATH,
+    private_key_path: detail.authType === "password" ? EMPTY_PRIVATE_KEY_PATH : detail.privateKeyPath ?? EMPTY_PRIVATE_KEY_PATH,
+    term: DEFAULT_TERM,
+  };
+}
+
+function useIsNarrow(): boolean {
+  const [isNarrow, setIsNarrow] = useState(() => window.innerWidth < NARROW_LAYOUT_BREAKPOINT);
+  useEffect(() => {
+    const handleResize = () => setIsNarrow(window.innerWidth < NARROW_LAYOUT_BREAKPOINT);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+  return isNarrow;
+}
+
+// 品牌标记：SVG 终端图标 + 名称，替代原 $_ 文本。
+function BrandMark({ compact = false }: { compact?: boolean }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--wssh-space-3)" }}>
+      <span
+        style={{
+          width: compact ? 30 : 36,
+          height: compact ? 30 : 36,
+          display: "grid",
+          placeItems: "center",
+          background: "var(--wssh-accent)",
+          color: "var(--wssh-accent-ink)",
+          borderRadius: "var(--wssh-radius-sm)",
+        }}
+      >
+        <TerminalIcon size={compact ? 18 : 22} />
+      </span>
+      {!compact && <strong style={{ fontSize: "var(--wssh-text-lg)" }}>WsShGo</strong>}
+    </span>
+  );
+}
+
+function BrandPane({ tagline, features, isNarrow }: { tagline: string; features: string[]; isNarrow: boolean }) {
+  return (
+    <div
+      style={{
+        padding: "var(--wssh-space-6)",
+        background: "linear-gradient(160deg, var(--wssh-surface-2), var(--wssh-bg))",
+        borderRight: isNarrow ? "none" : "1px solid var(--wssh-line)",
+        borderBottom: isNarrow ? "1px solid var(--wssh-line)" : "none",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--wssh-space-4)",
+      }}
+    >
+      <BrandMark />
+      <p style={{ color: "var(--wssh-muted)", lineHeight: 1.65, fontSize: "var(--wssh-text-sm)", margin: 0 }}>{tagline}</p>
+      {!isNarrow && (
+        <div style={{ marginTop: "auto", display: "grid", gap: "var(--wssh-space-3)" }}>
+          {features.map((feature) => (
+            <div key={feature} style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)", fontSize: "var(--wssh-text-sm)", color: "var(--wssh-muted)" }}>
+              <CheckIcon size={15} style={{ color: "var(--wssh-success)", flex: "none" }} />
+              {feature}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LoginView({ loginRef, errorMessage, isNarrow }: { loginRef: RefObject<HTMLElement>; errorMessage: string | null; isNarrow: boolean }) {
+  return (
+    <main
+      style={{
+        minHeight: "100vh",
+        display: "grid",
+        placeItems: "center",
+        padding: "var(--wssh-space-5)",
+        background:
+          "radial-gradient(1200px 600px at 15% 10%, color-mix(in oklch, var(--wssh-accent) 10%, transparent), transparent 60%), var(--wssh-bg)",
+        color: "var(--wssh-fg)",
+      }}
+    >
+      <section
+        style={{
+          width: "min(880px, 100%)",
+          display: "grid",
+          gridTemplateColumns: isNarrow ? "1fr" : "1fr 1fr",
+          background: "var(--wssh-surface)",
+          border: "1px solid var(--wssh-line)",
+          borderRadius: "var(--wssh-radius)",
+          boxShadow: "var(--wssh-shadow-card)",
+          overflow: "hidden",
+        }}
+      >
+        <BrandPane
+          tagline="基于 SSH 的持久 Web 终端。关掉浏览器，任务照常运行；回来，输出还在。"
+          features={["网关侧会话保活，不依赖目标机 tmux", "断线重连，完整回放历史输出", "MCP 可编程，AI 与人同看一块终端"]}
+          isNarrow={isNarrow}
+        />
+        <div style={{ padding: "var(--wssh-space-6)", display: "grid", gap: "var(--wssh-space-4)", alignContent: "start" }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: "var(--wssh-text-xl)" }}>登录</h1>
+            <p style={{ margin: "var(--wssh-space-2) 0 0", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>使用 WsShGo 账号继续</p>
+          </div>
+          <wssh-login ref={loginRef} />
+          {errorMessage && <p style={{ color: "var(--wssh-danger)", margin: 0 }}>{errorMessage}</p>}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+// 最左图标导航条（参考 OpsKat 的窄侧栏）。
+function IconRail({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void; onOpenConnection: () => void }) {
+  return (
+    <nav
+      style={{
+        width: 52,
+        borderRight: "1px solid var(--wssh-line)",
+        background: "var(--wssh-surface-2)",
+        display: "grid",
+        gridTemplateRows: "auto 1fr auto",
+        alignItems: "center",
+        padding: "var(--wssh-space-3) 0",
+      }}
+    >
+      <BrandMark compact />
+      <div style={{ display: "grid", gap: "var(--wssh-space-2)", alignContent: "start" }}>
+        <RailButton title="会话" active onClick={() => {}}>
+          <TerminalIcon size={18} />
+        </RailButton>
+        <RailButton title="轨迹" onClick={onOpenTraces}>
+          <HistoryIcon size={18} />
+        </RailButton>
+        <RailButton title="新建连接" onClick={onOpenConnection}>
+          <PlugIcon size={18} />
+        </RailButton>
+      </div>
+      <RailButton title="设置" onClick={() => {}}>
+        <SettingsIcon size={18} />
+      </RailButton>
+    </nav>
+  );
+}
+
+function RailButton({ title, active, onClick, children }: { title: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      onClick={onClick}
+      style={{
+        width: 38,
+        height: 38,
+        display: "grid",
+        placeItems: "center",
+        background: active ? "var(--wssh-accent-soft)" : "transparent",
+        color: active ? "var(--wssh-accent)" : "var(--wssh-muted)",
+        border: active ? "1px solid var(--wssh-accent)" : "1px solid transparent",
+        borderRadius: "var(--wssh-radius-sm)",
+        cursor: "pointer",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+// 顶部全局栏：网络状态、轨迹与新增连接入口、用户。
+function TopBar({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void; onOpenConnection: () => void }) {
+  return (
+    <header
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "var(--wssh-space-4)",
+        padding: "var(--wssh-space-2) var(--wssh-space-5)",
+        borderBottom: "1px solid var(--wssh-line)",
+        background: "var(--wssh-surface)",
+      }}
+    >
+      <span style={{ color: "var(--wssh-success)", fontSize: "var(--wssh-text-xs)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--wssh-success)" }} /> 网络良好
+      </span>
+      <div style={{ marginLeft: "auto", display: "flex", gap: "var(--wssh-space-2)", alignItems: "center" }}>
+        <button type="button" onClick={onOpenTraces} style={headerButtonStyle}>
+          <HistoryIcon size={15} /> 轨迹
+        </button>
+        <button type="button" onClick={onOpenConnection} style={headerButtonStyle}>
+          <PlusIcon size={15} /> 新增连接
+        </button>
+        <span style={{ color: "var(--wssh-muted)", display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--wssh-text-sm)", marginLeft: "var(--wssh-space-2)" }}>
+          <UserIcon size={16} /> admin
+        </span>
+      </div>
+    </header>
+  );
+}
+
+function BottomBar({ errorMessage }: { errorMessage: string | null }) {
+  return (
+    <footer
+      style={{
+        display: "flex",
+        gap: "var(--wssh-space-5)",
+        alignItems: "center",
+        padding: "var(--wssh-space-1) var(--wssh-space-5)",
+        borderTop: "1px solid var(--wssh-line)",
+        background: "var(--wssh-surface)",
+        color: "var(--wssh-muted)",
+        fontSize: "var(--wssh-text-xs)",
+      }}
+    >
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><KeyboardIcon size={13} /> 80×24 · UTF-8</span>
+      <span>会话保活开启</span>
+      <span>AI 可协作 (MCP)</span>
+      {errorMessage && <span style={{ color: "var(--wssh-danger)" }}>{errorMessage}</span>}
+    </footer>
+  );
+}
+
+function EmptyState({ onOpenConnection, onOpenTraces, onOpenSession, sessions, isNarrow }: {
+  onOpenConnection: () => void; onOpenTraces: () => void; onOpenSession: (termId: string) => void;
+  sessions: SessionEntry[]; isNarrow: boolean;
+}) {
+  return (
+    <div style={{ display: "grid", placeItems: "center", minHeight: 0, overflow: "auto", padding: "var(--wssh-space-4)", background: "radial-gradient(1000px 500px at 50% 0%, color-mix(in oklch, var(--wssh-accent) 8%, transparent), transparent 60%), var(--wssh-bg)" }}>
+      <div style={{ display: "grid", gap: "var(--wssh-space-4)", justifyItems: "center", width: "min(760px, 100%)" }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "var(--wssh-space-3)", fontSize: "var(--wssh-text-xl)", fontWeight: 600 }}>
+            <TerminalIcon size={30} /> 欢迎使用 WsShGo
+          </div>
+          <p style={{ color: "var(--wssh-muted)", margin: "var(--wssh-space-3) 0 0" }}>持久 Web 终端 · 关掉浏览器，任务照常运行</p>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: isNarrow ? "1fr" : "1fr 1fr", gap: "var(--wssh-space-4)", width: "100%" }}>
+          <button type="button" onClick={onOpenConnection} style={guideCardStyle}>
+            <PlugIcon size={22} style={{ color: "var(--wssh-accent)" }} />
+            <div style={{ fontSize: "var(--wssh-text-lg)" }}>新建 SSH 连接</div>
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>连接远程主机开始工作</div>
+            <div style={{ color: "var(--wssh-accent)", marginTop: "var(--wssh-space-3)", display: "inline-flex", alignItems: "center", gap: 5 }}>新建连接 <ArrowRightIcon size={14} /></div>
+          </button>
+          <button type="button" onClick={onOpenTraces} style={guideCardStyle}>
+            <HistoryIcon size={22} style={{ color: "var(--wssh-accent)" }} />
+            <div style={{ fontSize: "var(--wssh-text-lg)" }}>查看操作轨迹</div>
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>回溯 AI 与人发过的命令</div>
+            <div style={{ color: "var(--wssh-accent)", marginTop: "var(--wssh-space-3)", display: "inline-flex", alignItems: "center", gap: 5 }}>查看轨迹 <ArrowRightIcon size={14} /></div>
+          </button>
+        </div>
+        <div style={{ width: "100%", border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius)", background: "var(--wssh-surface)", padding: "var(--wssh-space-4)", display: "grid", gap: "var(--wssh-space-2)" }}>
+          <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.06em", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <ServerIcon size={15} /> 已保存连接 ({sessions.length})
+          </div>
+          {sessions.length === 0 ? (
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", padding: "var(--wssh-space-2)" }}>还没有保存的连接，点「新建 SSH 连接」添加</div>
+          ) : (
+            sessions.map((session) => (
+              <div key={session.term_id} style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-3)", padding: "var(--wssh-space-2) var(--wssh-space-3)", background: "var(--wssh-surface-2)", borderRadius: "var(--wssh-radius-sm)" }}>
+                <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--wssh-success)", flex: "none" }} />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ fontSize: "var(--wssh-text-sm)" }}>{session.term_id}</span>
+                  <span style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", marginLeft: "var(--wssh-space-2)" }}>{session.username}@{session.host}:{session.port}</span>
+                </span>
+                <button type="button" onClick={() => onOpenSession(session.term_id)} style={openButtonStyle}>打开会话 <ArrowRightIcon size={13} /></button>
+              </div>
+            ))
+          )}
+        </div>
+        <SystemPanel compact isNarrow={isNarrow} />
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "var(--wssh-space-5)", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> 网关侧会话保活</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> 断线重连回放</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> MCP 可编程协作</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 左侧会话树（参考 OpsKat 资产清单）。
+function SessionSidebar({ sessions, activeTermId, onSelect, compact = false }: {
+  sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; compact?: boolean;
+}) {
+  return (
+    <aside style={{ borderRight: compact ? "none" : "1px solid var(--wssh-line)", overflow: "auto", padding: "var(--wssh-space-2)", display: compact ? "flex" : "block", gap: compact ? "var(--wssh-space-2)" : undefined }}>
+      {!compact && (
+        <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", padding: "var(--wssh-space-2)", display: "flex", alignItems: "center", gap: 6 }}>
+          <SearchIcon size={13} /> 会话 ({sessions.length})
+        </div>
+      )}
+      {sessions.map((session) => (
+        <button key={session.term_id} type="button" onClick={() => onSelect(session.term_id)} style={{
+          display: "flex", alignItems: "center", gap: "var(--wssh-space-2)",
+          width: compact ? "auto" : "100%", minWidth: compact ? 170 : undefined,
+          textAlign: "left", background: activeTermId === session.term_id ? "var(--wssh-accent-soft)" : "transparent",
+          border: activeTermId === session.term_id ? "1px solid var(--wssh-accent)" : "1px solid transparent",
+          borderRadius: "var(--wssh-radius-sm)", padding: "var(--wssh-space-3)", cursor: "pointer", marginBottom: compact ? 0 : "var(--wssh-space-1)",
+        }}>
+          <ServerIcon size={16} style={{ color: activeTermId === session.term_id ? "var(--wssh-accent)" : "var(--wssh-muted)", flex: "none" }} />
+          <span style={{ minWidth: 0, flex: 1 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--wssh-text-sm)", whiteSpace: "nowrap" }}>
+              <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--wssh-success)", flex: "none" }} />
+              {session.username}@{session.host}
+            </span>
+            {!compact && <span style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>{session.term_id}</span>}
+          </span>
+        </button>
+      ))}
+    </aside>
+  );
+}
+
+function TerminalTabs({ sessions, activeTermId, onSelect }: { sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void }) {
+  return (
+    <section style={{ display: "grid", gridTemplateRows: "auto 1fr", minWidth: 0, minHeight: 0 }}>
+      <div style={{ display: "flex", gap: 2, borderBottom: "1px solid var(--wssh-line)", overflow: "auto", background: "var(--wssh-surface-2)" }}>
+        {sessions.map((session) => (
+          <button key={session.term_id} type="button" onClick={() => onSelect(session.term_id)} style={{
+            display: "inline-flex", alignItems: "center", gap: 6,
+            background: activeTermId === session.term_id ? "var(--wssh-surface)" : "transparent",
+            border: 0, borderBottom: activeTermId === session.term_id ? "2px solid var(--wssh-accent)" : "2px solid transparent",
+            color: activeTermId === session.term_id ? "var(--wssh-fg)" : "var(--wssh-muted)",
+            padding: "var(--wssh-space-2) var(--wssh-space-4)", cursor: "pointer", whiteSpace: "nowrap", fontSize: "var(--wssh-text-sm)",
+          }}>
+            <TerminalIcon size={14} /> {session.host} · {session.term_id.slice(0, 8)}
+          </button>
+        ))}
+      </div>
+      <div style={{ minHeight: 0 }}><TerminalView termId={activeTermId} /></div>
+    </section>
+  );
+}
+
+function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow }: {
+  sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; isNarrow: boolean;
+}) {
+  if (isNarrow) {
+    return (
+      <div style={{ display: "grid", gridTemplateRows: "auto 1fr", minHeight: 0 }}>
+        <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
+          <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
+        </div>
+        <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "48px 240px 1fr 260px", minHeight: 0 }}>
+      <IconRail onOpenTraces={() => {}} onOpenConnection={() => {}} />
+      <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+      <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+      <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel /></aside>
+    </div>
+  );
+}
+
+export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(() => getToken() !== null);
+  const [sessions, setSessions] = useState<SessionEntry[]>([]);
+  const [activeTermId, setActiveTermId] = useState<string | null>(null);
+  const [showConnectionDialog, setShowConnectionDialog] = useState(false);
+  const [showTraces, setShowTraces] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const loginRef = useRef<HTMLElement>(null);
+  const isNarrow = useIsNarrow();
+
+  // 会话列表全部来自后端 API；前端只消费。轮询感知 MCP/其它浏览器建的会话。
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    const refresh = () => {
+      getTerminals()
+        .then((terms) => {
+          if (!active) return;
+          setSessions(terms);
+          setActiveTermId((current) => (current && terms.some((term) => term.term_id === current) ? current : terms[0]?.term_id ?? null));
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, SESSIONS_REFRESH_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const loginElement = loginRef.current;
+    if (!loginElement) return;
+    const handleLoginSubmit = (event: Event) => {
+      const { username, password } = (event as CustomEvent<LoginSubmitDetail>).detail;
+      login(username, password)
+        .then((response) => { setToken(response.token); setErrorMessage(null); setIsAuthenticated(true); })
+        .catch(() => setErrorMessage("登录失败，请检查账号和密码"));
+    };
+    loginElement.addEventListener("login-submit", handleLoginSubmit);
+    return () => loginElement.removeEventListener("login-submit", handleLoginSubmit);
+  }, [isAuthenticated]);
+
+  const handleConnectionSubmit = useCallback((detail: ConnectionSubmitDetail) => {
+    const request: TermCreateRequest = {
+      term_id: detail.termId || crypto.randomUUID(),
+      session: normalizeConnectionDetail(detail),
+      columns: TERMINAL_COLUMNS,
+      rows: TERMINAL_ROWS,
+    };
+    createTerminal(request)
+      .then((response) => { setActiveTermId(response.term_id); setShowConnectionDialog(false); setErrorMessage(null); })
+      .catch(() => setErrorMessage("创建终端失败，请检查连接参数"));
+  }, []);
+
+  if (!isAuthenticated) return <LoginView loginRef={loginRef} errorMessage={errorMessage} isNarrow={isNarrow} />;
+  if (showTraces) return <TracePanel onClose={() => setShowTraces(false)} />;
+
+  // 把顶栏的两个回调传给 IconRail（窄屏之外以顶栏为主入口）。
+  return (
+    <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100vh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
+      <TopBar onOpenTraces={() => setShowTraces(true)} onOpenConnection={() => setShowConnectionDialog(true)} />
+      {sessions.length > 0 ? (
+        <WorkspaceWithRail sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
+          onOpenTraces={() => setShowTraces(true)} onOpenConnection={() => setShowConnectionDialog(true)} />
+      ) : (
+        <EmptyState onOpenConnection={() => setShowConnectionDialog(true)} onOpenTraces={() => setShowTraces(true)}
+          onOpenSession={setActiveTermId} sessions={sessions} isNarrow={isNarrow} />
+      )}
+      <BottomBar errorMessage={errorMessage} />
+      <ConnectionDialog open={showConnectionDialog} onClose={() => setShowConnectionDialog(false)}
+        onSubmit={handleConnectionSubmit} errorMessage={errorMessage ?? ""} isNarrow={isNarrow} />
+    </main>
+  );
+}
+
+// 包一层，把 IconRail 的回调传进去（避免改 WorkspaceView 太多签名）。
+function WorkspaceWithRail(props: {
+  sessions: SessionEntry[]; activeTermId: string | null; onSelect: (id: string) => void; isNarrow: boolean;
+  onOpenTraces: () => void; onOpenConnection: () => void;
+}) {
+  if (props.isNarrow) {
+    return <WorkspaceView sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} isNarrow />;
+  }
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "48px 1fr", minHeight: 0 }}>
+      <IconRail onOpenTraces={props.onOpenTraces} onOpenConnection={props.onOpenConnection} />
+      <div style={{ display: "grid", gridTemplateColumns: "240px 1fr 260px", minHeight: 0 }}>
+        <SessionSidebar sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
+        <TerminalTabs sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
+        <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel /></aside>
+      </div>
+    </div>
+  );
+}
+
+const headerButtonStyle: React.CSSProperties = {
+  display: "inline-flex", alignItems: "center", gap: 6,
+  background: "transparent", color: "var(--wssh-muted)",
+  border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)",
+  padding: "var(--wssh-space-1) var(--wssh-space-3)", cursor: "pointer", fontSize: "var(--wssh-text-sm)",
+};
+
+const guideCardStyle: React.CSSProperties = {
+  display: "grid", gap: "var(--wssh-space-2)", justifyItems: "start", textAlign: "left",
+  background: "var(--wssh-surface)", border: "1px solid var(--wssh-line)",
+  borderRadius: "var(--wssh-radius)", padding: "var(--wssh-space-4)", cursor: "pointer", color: "var(--wssh-fg)",
+};
+
+const openButtonStyle: React.CSSProperties = {
+  display: "inline-flex", alignItems: "center", gap: 4, background: "transparent", color: "var(--wssh-accent)",
+  border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)",
+  padding: "var(--wssh-space-1) var(--wssh-space-3)", cursor: "pointer", fontSize: "var(--wssh-text-xs)", whiteSpace: "nowrap",
+};
