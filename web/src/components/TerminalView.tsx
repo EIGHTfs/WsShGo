@@ -121,7 +121,9 @@ export default function TerminalView({ termId }: TerminalViewProps) {
     <div
       ref={containerRef}
       className="terminal-view"
-      style={{ width: "100%", height: "100%", background: "var(--wssh-bg)" }}
+      // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
+      // 不裁剪会溢出容器、覆盖右侧系统面板。
+      style={{ width: "100%", height: "100%", overflow: "hidden", background: "var(--wssh-bg)" }}
     />
   );
 }

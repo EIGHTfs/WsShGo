@@ -172,6 +172,8 @@ function IconRail({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void
         background: "var(--wssh-surface-2)",
         display: "grid",
         gridTemplateRows: "auto 1fr auto",
+        // grid 的 justifyItems 管水平居中，alignItems 只管垂直；两者都要设图标才真正居中。
+        justifyItems: "center",
         alignItems: "center",
         padding: "var(--wssh-space-3) 0",
       }}
