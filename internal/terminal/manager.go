@@ -117,7 +117,7 @@ func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.Session
 	manager.mu.Unlock()
 
 	// 会话元数据落盘：所有浏览器共享同一份列表，不再依赖某个浏览器的 localStorage。
-	// 只存展示与重连所需字段；密码不落盘。
+	// 密码传给 store.Add，由它用 AES-GCM 加密后落盘；明文不进文件。
 	if store != nil {
 		authType := "private_key"
 		if sessionSpec.Password != "" && sessionSpec.PrivateKeyPath == "" {
@@ -130,7 +130,8 @@ func (manager *TerminalManager) Create(termID string, sessionSpec sshsvc.Session
 		_ = store.Add(sessionstore.StoredSession{
 			TermID: termID, Host: sessionSpec.Host, Port: port,
 			Username: sessionSpec.Username, AuthType: authType,
-			PrivateKeyPath: sessionSpec.PrivateKeyPath, Term: sessionSpec.Term, Status: "active",
+			PrivateKeyPath: sessionSpec.PrivateKeyPath, Password: sessionSpec.Password,
+			Term: sessionSpec.Term, Status: "active",
 		})
 	}
 

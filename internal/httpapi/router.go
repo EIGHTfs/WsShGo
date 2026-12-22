@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"wsshgo/internal/auth"
+	"wsshgo/internal/sessionstore"
 	"wsshgo/internal/terminal"
 	"wsshgo/internal/trace"
 )
@@ -57,13 +58,15 @@ type Router struct {
 	recorder    *trace.Recorder
 	diskPath    string
 	webDir      string
+	store       *sessionstore.Store
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
 // diskPath 是数据目录所在路径，系统状态接口用它查磁盘占用。
 // webDir 是前端构建产物目录；由本服务直接托管，前端与 API 同源，无需反向代理。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string) *Router {
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir}
+// store 提供会话元数据（含解密后的密码），供目标机系统信息采集使用。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store) *Router {
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, store: store}
 }
 
 // serveFrontend 托管前端静态资源并做 SPA 回退。

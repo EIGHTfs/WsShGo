@@ -404,7 +404,7 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow }: {
       <IconRail onOpenTraces={() => {}} onOpenConnection={() => {}} />
       <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
       <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
-      <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel /></aside>
+      <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel termId={activeTermId ?? undefined} /></aside>
     </div>
   );
 }
@@ -497,7 +497,7 @@ function WorkspaceWithRail(props: {
       <div style={{ display: "grid", gridTemplateColumns: "240px 1fr 260px", minHeight: 0 }}>
         <SessionSidebar sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
         <TerminalTabs sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
-        <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel /></aside>
+        <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel termId={props.activeTermId ?? undefined} /></aside>
       </div>
     </div>
   );

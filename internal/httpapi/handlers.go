@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -195,19 +196,49 @@ func (router *Router) handleQueryTraces(responseWriter http.ResponseWriter, requ
 	writeJSON(responseWriter, http.StatusOK, map[string]interface{}{"traces": records})
 }
 
-// handleSystemStats 返回网关本机 CPU/内存/磁盘/负载，供前端状态面板显示。
+// handleSystemStats 返回系统信息：不传 term_id 时是网关本机，传了则采集目标主机。
+// 前端初始页与连接后都用这一个端点，靠 term_id 分流，保持"前端纯消费"。
 func (router *Router) handleSystemStats(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
 	if !router.authManager.Verify(token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	snapshot, err := systemstats.Collect(router.diskPath)
+
+	termID := request.URL.Query().Get("term_id")
+	var snapshot systemstats.Snapshot
+	var err error
+	if termID == "" {
+		// 无 term_id：网关本机（读本地 /proc），用于初始页空状态。
+		snapshot, err = systemstats.Collect(router.diskPath)
+	} else {
+		// 有 term_id：从会话存储取主机与凭据，新建 SSH 连接采集目标机。
+		// 绝不复用持久 PTY 的 client——长会话的 exec channel 会失效。
+		snapshot, err = router.collectRemoteStats(termID)
+	}
 	if err != nil {
 		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, snapshot)
+}
+
+// collectRemoteStats 按 term_id 找到会话，构造 SSH 配置并采集目标机。
+func (router *Router) collectRemoteStats(termID string) (systemstats.Snapshot, error) {
+	if router.store == nil {
+		return systemstats.Snapshot{}, fmt.Errorf("session store not configured")
+	}
+	for _, session := range router.store.List() {
+		if session.TermID != termID {
+			continue
+		}
+		spec := sshsvc.SessionSpec{
+			Host: session.Host, Port: session.Port, Username: session.Username,
+			Password: session.Password, PrivateKeyPath: session.PrivateKeyPath, Term: session.Term,
+		}
+		return systemstats.CollectRemote(spec)
+	}
+	return systemstats.Snapshot{}, fmt.Errorf("session %s not found", termID)
 }
 
 func writeJSON(responseWriter http.ResponseWriter, statusCode int, payload interface{}) {

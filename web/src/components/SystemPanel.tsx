@@ -3,6 +3,7 @@ import type { SystemStats } from "../core/types";
 import { getSystemStats } from "../core/api";
 
 // 具名常量：状态刷新间隔与字节换算，集中定义避免散落魔数。
+// 目标机采集要新建 SSH 连接，开销比读本机 /proc 大，所以用较长间隔。
 const STATS_REFRESH_MS = 5000;
 const BYTES_PER_GIGABYTE = 1024 * 1024 * 1024;
 
@@ -30,13 +31,21 @@ function MeterBar({ percent }: { percent: number }) {
 
 // SystemPanel 显示网关本机 CPU/内存/磁盘/负载。
 // compact=true 时用于空状态的横向宽条，false 时用于会话页右侧竖栏。
-export default function SystemPanel({ compact = false, isNarrow = false }: { compact?: boolean; isNarrow?: boolean }) {
+// termId 为空取网关本机，有值取目标主机——同一个组件、同一个 API，靠参数分流。
+export default function SystemPanel({ compact = false, isNarrow = false, termId }: { compact?: boolean; isNarrow?: boolean; termId?: string }) {
   const [stats, setStats] = useState<SystemStats | null>(null);
 
   useEffect(() => {
     let active = true;
+    let inFlight = false;
+    // 切换会话时清掉旧会话的数据，避免短暂显示上一次的状态。
+    setStats(null);
     const load = () => {
-      getSystemStats()
+      if (inFlight) {
+        return;
+      }
+      inFlight = true;
+      getSystemStats(termId)
         .then((value) => {
           if (active) {
             setStats(value);
@@ -44,6 +53,9 @@ export default function SystemPanel({ compact = false, isNarrow = false }: { com
         })
         .catch(() => {
           // 采集失败时保留上一次数据，不打断界面。
+        })
+        .finally(() => {
+          inFlight = false;
         });
     };
     load();
@@ -52,7 +64,7 @@ export default function SystemPanel({ compact = false, isNarrow = false }: { com
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [termId]);
 
   if (!stats) {
     return <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>正在读取系统状态…</div>;
@@ -108,7 +120,7 @@ export default function SystemPanel({ compact = false, isNarrow = false }: { com
   return (
     <div style={{ display: "grid", gap: "var(--wssh-space-4)", padding: "var(--wssh-space-4)" }}>
       <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
-        系统状态
+        {termId ? "目标主机" : "系统状态"}
       </div>
       {rows.map((row) => (
         <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>

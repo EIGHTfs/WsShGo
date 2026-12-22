@@ -66,9 +66,15 @@ export async function getTerminals(): Promise<StoredSession[]> {
   return result.terms;
 }
 
-// 网关本机状态，供空状态与会话页的状态面板显示。
-export async function getSystemStats(): Promise<SystemStats> {
-  return await getAuthenticated<SystemStats>("/api/system/stats");
+// 系统状态：不传 term_id 取网关本机（初始页），传了取目标主机（连接后）。
+// 前端只消费，数据源由后端按 term_id 分流。
+export async function getSystemStats(termId?: string): Promise<SystemStats> {
+  const parameters = new URLSearchParams();
+  if (termId) {
+    parameters.set("term_id", termId);
+  }
+  const suffix = parameters.toString() ? `?${parameters.toString()}` : "";
+  return await getAuthenticated<SystemStats>(`/api/system/stats${suffix}`);
 }
 
 // 查询 SSH 操作轨迹，支持按会话与 actor 过滤。

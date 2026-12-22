@@ -34,6 +34,9 @@ type Snapshot struct {
 	DiskTotal     uint64    `json:"disk_total_bytes"`
 	DiskPath      string    `json:"disk_path"`
 	LoadAverage   []float64 `json:"load_average"`
+	// 网络累计字节差（目标机采集时填充；网关本机采集留 0，前端按 0 不显示）。
+	NetworkUpload   uint64 `json:"network_upload_bytes"`
+	NetworkDownload uint64 `json:"network_download_bytes"`
 }
 
 // previousCPUSample 保存上一次的 CPU 累计时间，用于算出两次采样间的占用率。
