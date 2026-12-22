@@ -1,55 +1,96 @@
 # WsShGo
 
-A WebSSH gateway written in Go — browser → SSH → remote host, with persistent gateway-side sessions.
+基于 SSH 的持久 Web 终端：浏览器断开后会话继续运行，重连回放输出，AI 与人可操作同一终端。
 
-## What it is
+## 界面
 
-WsShGo keeps an SSH session alive on the gateway even after the browser disconnects.
-The PTY, its current directory, and running commands live in a long-running goroutine;
-a bounded scrollback buffer replays the full output when you reconnect with the same `term_id`.
-No tmux or any agent is installed on the target machine — persistence is entirely gateway-side.
+![空状态](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/screenshots/empty-state.png)
 
-**Not a local-shell WebSocket broadcaster.** It speaks the SSH protocol to remote hosts;
-it is not a "share my local shell over WebSocket" tool.
+![终端会话](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/screenshots/terminal.png)
 
-## Current status
+## 功能
 
-Early PoC. Backend only (no frontend UI yet).
+| 功能 | 做什么 | 入口 |
+|---|---|---|
+| 持久 SSH 会话 | 网关侧保活，断线不中断、重连回放 | 新增连接 / `wssh_create_session` |
+| Web 终端 | 多会话标签、xterm 着色、响应式布局 | 终端页 |
+| 目标主机监控 | 显示连接主机的 CPU/内存/磁盘/负载 | 右侧栏 `/api/system/stats?term_id=` |
+| 会话列表 | 服务端持久化，跨浏览器共享 | `/api/terms` |
+| SSH 轨迹 | 命令与输出落盘、脱敏、哈希链 | 轨迹页 / `wssh_read_trace` |
+| 危险命令拦截 | 按配置文件拦截命令并记轨迹 | `guard-rules.json` |
+| MCP 协作 | AI 与人操作同一终端、共享输出 | `/mcp` |
 
-## Build
+## 环境要求
+
+| 运行时 | 平台 |
+|---|---|
+| Go 1.25.5+、Node 22+ | Linux / macOS |
+
+## 用法
+
+### 启动
 
 ```bash
-go build -o wsshgo ./cmd/wsshgo
+WSSHGO_LISTEN=":8088" WSSHGO_ADMIN_PASS="<ADMIN_PASSWORD>" WSSHGO_TOKEN_SECRET="<FIXED_SECRET>" WSSHGO_WEB_DIR="./web/dist" ./wsshgo
 ```
 
-## Run
+打开 `http://<主机IP>:8088/`，账号 `admin`，密码为 `WSSHGO_ADMIN_PASS`。
+
+### 前端构建
 
 ```bash
-WSSHGO_LISTEN=":8088" \
-WSSHGO_ADMIN_PASS="your-password" \
-WSSHGO_KEY_DIRS="/path/to/.ssh" \
-./wsshgo
+cd web && sh build.sh
 ```
+
+### MCP 工具
+
+配置 MCP 客户端：`transport=streamable-http`，`url=http://<主机IP>:8088/mcp`。
+
+| 工具 | 签名 | 参数说明 |
+|---|---|---|
+| 建会话 | `wssh_create_session(term_id, host, username, port?, private_key_path?, password?)` | 前三项必填；`port` 默认 22；认证方式二选一 |
+| 发输入 | `wssh_send_input(term_id, data)` | 均必填；`data` 含 `\r` 执行命令 |
+| 读输出 | `wssh_read_output(term_id)` | `term_id` 必填 |
+| 列会话 | `wssh_list_sessions()` | 无参 |
+| 删会话 | `wssh_close_session(term_id)` | `term_id` 必填 |
+| 查轨迹 | `wssh_read_trace(term_id?, actor?)` | 均可空：空=全部；`actor` 取 `human` / `ai:mcp` |
 
 ## API
 
-| Endpoint | Purpose |
+| 端点 | 用途 |
 |---|---|
-| `POST /api/login` | Get a bearer token (`username`, `password`) |
-| `POST /api/term` | Create a persistent terminal (`term_id`, `session`, `columns`, `rows`) |
-| `GET /api/term/ws?token=&term_id=` | Attach: replays history, then bidirectional bytes |
-| `GET /api/health` | Health check |
+| `POST /api/login` | 登录取 token |
+| `POST /api/term` | 建持久终端 |
+| `GET /api/terms` | 列已保存会话 |
+| `GET /api/term/ws?token=&term_id=` | 终端 WebSocket（回放+双向字节） |
+| `GET /api/system/stats?term_id=` | 系统信息：`term_id` 空=网关本机，非空=目标主机 |
+| `GET /api/traces?term_id=&actor=&limit=` | 查轨迹 |
+| `POST /mcp` | MCP streamable-http 端点 |
 
-The WebSocket API is scriptable, so an AI agent can drive the same terminal a human sees.
+```bash
+curl -s -X POST http://10.10.31.93:8088/api/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"your-password"}'
+# {"token":"admin.17979..."}
+```
 
-## Configuration
+```bash
+curl -s -H 'Authorization: Bearer <token>' 'http://10.10.31.93:8088/api/system/stats?term_id=sa6400-demo'
+# {"cpu_percent":22.0,"cpu_cores":4,"memory_percent":88.0,...}
+```
 
-All via environment variables (no hardcoded paths):
+## 配置
 
-| Variable | Default | Meaning |
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| `WSSHGO_LISTEN` | `:8088` | Listen address |
-| `WSSHGO_ADMIN_PASS` | `wsshgo-poc` | Admin password (change it!) |
-| `WSSHGO_ADMIN_USER` | `admin` | Admin username |
-| `WSSHGO_KEY_DIRS` | empty | Colon-separated dirs to search for SSH private keys |
-| `WSSHGO_TOKEN_SECRET` | random | Token signing secret (restart invalidates tokens) |
+| `WSSHGO_LISTEN` | `:8088` | 监听地址（前端与 API 同源） |
+| `WSSHGO_ADMIN_USER` | `admin` | 管理员账号 |
+| `WSSHGO_ADMIN_PASS` | `wsshgo-poc` | 管理员密码 |
+| `WSSHGO_TOKEN_SECRET` | 随机 | 令牌签名与密码加密密钥，部署需固定 |
+| `WSSHGO_DATA_DIR` | `./data` | 数据目录（会话、轨迹、拦截规则） |
+| `WSSHGO_KEY_DIRS` | 空 | 私钥搜索目录，冒号分隔 |
+| `WSSHGO_WEB_DIR` | `./web/dist` | 前端构建产物目录 |
+
+## 文档索引
+
+- [SSH 轨迹设计](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/SSH%E8%BD%A8%E8%BF%B9%E8%AE%BE%E8%AE%A1%E6%96%B9%E6%A1%88.md)
+- [危险命令拦截设计](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/%E5%8D%B1%E9%99%A9%E5%91%BD%E4%BB%A4%E6%8B%A6%E6%88%AA%E8%AE%BE%E8%AE%A1.md)
+- [前端设计方案](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/%E5%89%8D%E7%AB%AF%E8%AE%BE%E8%AE%A1%E6%96%B9%E6%A1%88.md)
