@@ -123,7 +123,8 @@ function LoginView({ loginRef, errorMessage, isNarrow }: { loginRef: RefObject<H
   return (
     <main
       style={{
-        minHeight: "100vh",
+        // 用 dvh 而非 vh：手机输入法弹出时 vh 不变会把登录表单顶飞，dvh 随可视区收缩。
+        minHeight: "100dvh",
         display: "grid",
         placeItems: "center",
         padding: "var(--wssh-space-5)",
@@ -466,7 +467,7 @@ export default function App() {
 
   // 把顶栏的两个回调传给 IconRail（窄屏之外以顶栏为主入口）。
   return (
-    <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100vh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
+    <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
       <TopBar onOpenTraces={() => setShowTraces(true)} onOpenConnection={() => setShowConnectionDialog(true)} />
       {sessions.length > 0 ? (
         <WorkspaceWithRail sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
