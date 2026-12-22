@@ -68,12 +68,12 @@ cd web && sh build.sh
 | `POST /mcp` | MCP streamable-http 端点 |
 
 ```bash
-curl -s -X POST http://10.10.31.93:8088/api/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"your-password"}'
+curl -s -X POST http://<主机IP>:8088/api/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"<ADMIN_PASSWORD>"}'
 # {"token":"admin.17979..."}
 ```
 
 ```bash
-curl -s -H 'Authorization: Bearer <token>' 'http://10.10.31.93:8088/api/system/stats?term_id=sa6400-demo'
+curl -s -H 'Authorization: Bearer <token>' 'http://<主机IP>:8088/api/system/stats?term_id=<TERM_ID>'
 # {"cpu_percent":22.0,"cpu_cores":4,"memory_percent":88.0,...}
 ```
 

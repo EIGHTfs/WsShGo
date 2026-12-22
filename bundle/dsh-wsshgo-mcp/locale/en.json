@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "WsShGo MCP connection",
+    "description": "Connects the WsShGo MCP server so its SSH session tools are available to the agent.",
+    "detail": "docs/DETAIL.md"
+  }
+}

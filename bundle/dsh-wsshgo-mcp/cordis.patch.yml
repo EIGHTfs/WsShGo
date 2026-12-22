@@ -1,0 +1,8 @@
+- insert:
+    - id: wsshgo-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: wsshgo
+        transport: streamable-http
+        url: http://127.0.0.1:8088/mcp
+        failOnStartupError: true

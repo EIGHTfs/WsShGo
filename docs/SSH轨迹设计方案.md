@@ -24,7 +24,7 @@
 {
   "trace_id": "uuid",
   "term_id": "sa6400-work",
-  "host": "root@10.10.10.64:22",
+  "host": "root@<host>:22",
   "actor": "human | ai:mcp | ai:agent",   // 谁发的：人 / MCP / 其它 AI
   "command": "cd /volume1 && ls -la",      // 脱敏后的命令原文
   "cwd": "/volume1",                        // 执行时工作目录（从提示符解析）
