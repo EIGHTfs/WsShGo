@@ -8,8 +8,9 @@ web/dist/
 /data/
 *.db
 
-# 日志与临时文件
+# 日志与运行态 PID（不入库）
 *.log
+*.pid
 .DS_Store
 node_modules/
 node_modules.orig/
