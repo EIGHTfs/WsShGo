@@ -62,7 +62,36 @@ export default function TerminalView({ termId }: TerminalViewProps) {
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(container);
-    fitAddon.fit();
+    // 不能在 open() 后同步 fit()：此刻 CSS grid 的 1fr 列尚未完成最终收缩，
+    // 容器被临时算宽，xterm 会按过宽尺寸算出过多 cols，绘制溢出容器盖住右侧面板；
+    // 点击触发重排后才恢复，正是这个时序问题的表现。
+    // 改为等布局稳定 + 监听容器真实尺寸变化，任一变化都重算 fit。
+    let disposed = false;
+    let fitScheduled = false;
+    const scheduleFit = () => {
+      if (disposed || fitScheduled) {
+        return;
+      }
+      fitScheduled = true;
+      window.requestAnimationFrame(() => {
+        fitScheduled = false;
+        if (disposed) {
+          return;
+        }
+        try {
+          fitAddon.fit();
+        } catch {
+          // 容器在卸载瞬间可能为 0 尺寸，fit 抛错可安全忽略。
+        }
+      });
+    };
+    // 首帧布局完成后 fit 一次；CSS 字体加载会改变字符宽度，就绪后再 fit 一次。
+    scheduleFit();
+    if (document.fonts?.ready) {
+      document.fonts.ready.then(scheduleFit).catch(() => {});
+    }
+    const containerObserver = new ResizeObserver(scheduleFit);
+    containerObserver.observe(container);
 
     // StrictMode 下 effect 会先清理再重建，active 阻断旧实例清理后的迟到回调
     let active = true;
@@ -92,6 +121,8 @@ export default function TerminalView({ termId }: TerminalViewProps) {
 
     return () => {
       active = false;
+      disposed = true;
+      containerObserver.disconnect();
       window.removeEventListener("resize", handleResize);
       dataSubscription.dispose();
       connection.close();
