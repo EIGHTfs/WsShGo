@@ -3,80 +3,99 @@ package auth
 import (
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
-	"time"
-
-	"wsshgo/internal/config"
 )
 
-// Manager 负责登录令牌的签发与校验。
-// 令牌自包含（用户名 + 签发时间 + HMAC 签名），不存内存 map——
-// 服务重启后只要密钥不变，旧令牌依然有效，避免用户被反复登出。
+// tokenFileName 是默认令牌的落盘文件名（位于数据目录，权限 0600）。
+const tokenFileName = "token"
+
+// tokenBytes 是生成复杂令牌的随机字节数（32 字节 = 64 位十六进制字符）。
+const tokenBytes = 32
+
+// Manager 负责单用户访问令牌的持有、校验与轮换。
+// 面向单用户：不设用户名/密码，令牌即唯一凭据；校验用常量时间比较防时序侧信道。
 type Manager struct {
-	mu        sync.Mutex
-	secret    []byte
-	ttl       time.Duration
-	adminUser string
-	adminPass string
+	mu       sync.Mutex
+	token    string
+	filePath string
 }
 
-// NewManager 创建鉴权管理器；未配置密钥时随机生成（重启后旧令牌失效，需配 WSSHGO_TOKEN_SECRET 固定）。
-func NewManager(appConfig config.Config) *Manager {
-	secret := []byte(appConfig.TokenSecret)
-	if len(secret) == 0 {
-		secret = make([]byte, 32)
-		_, _ = rand.Read(secret)
-	}
-	return &Manager{
-		secret:    secret,
-		ttl:       time.Duration(config.TokenTTLSeconds) * time.Second,
-		adminUser: appConfig.AdminUser,
-		adminPass: appConfig.AdminPass,
-	}
-}
-
-// Login 校验账号密码，成功返回自包含令牌。
-// 令牌格式：username.签名时间戳.随机串.HMAC，随机串保证同一用户多次登录令牌不同。
-func (manager *Manager) Login(username string, password string) (string, bool) {
-	if username != manager.adminUser || password != manager.adminPass {
-		return "", false
-	}
-	issuedAt := time.Now().Unix()
-	randomBytes := make([]byte, 12)
-	_, _ = rand.Read(randomBytes)
-	randomPart := hex.EncodeToString(randomBytes)
-	payload := username + "." + strconv.FormatInt(issuedAt, 10) + "." + randomPart
-	signature := manager.sign(payload)
-	return payload + "." + signature, true
-}
-
-// Verify 校验令牌签名与有效期；不依赖内存状态，重启后仍有效。
-func (manager *Manager) Verify(token string) bool {
+// NewManager 初始化令牌。
+// 优先用环境变量 WSSHGO_TOKEN；否则读数据目录里已保存的令牌；
+// 两者都没有则生成复杂随机令牌并落盘，由调用方把令牌打印到启动日志供首次取用。
+func NewManager(dataDir string, configuredToken string) (*Manager, error) {
+	manager := &Manager{filePath: filepath.Join(dataDir, tokenFileName)}
+	token := strings.TrimSpace(configuredToken)
 	if token == "" {
-		return false
+		if existing, err := os.ReadFile(manager.filePath); err == nil {
+			token = strings.TrimSpace(string(existing))
+		}
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 4 {
-		return false
+	if token == "" {
+		generated, err := generateToken()
+		if err != nil {
+			return nil, err
+		}
+		token = generated
+		if err := manager.persist(token); err != nil {
+			return nil, err
+		}
 	}
-	payload := parts[0] + "." + parts[1] + "." + parts[2]
-	if !hmac.Equal([]byte(manager.sign(payload)), []byte(parts[3])) {
-		return false
-	}
-	issuedAt, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil {
-		return false
-	}
-	return time.Since(time.Unix(issuedAt, 0)) < manager.ttl
+	manager.token = token
+	return manager, nil
 }
 
-// sign 用 HMAC-SHA256 生成签名。
-func (manager *Manager) sign(payload string) string {
-	mac := hmac.New(sha256.New, manager.secret)
-	_, _ = mac.Write([]byte(payload))
-	return hex.EncodeToString(mac.Sum(nil))
+// Token 返回当前有效令牌，供启动日志打印一次。
+func (manager *Manager) Token() string {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	return manager.token
+}
+
+// Verify 用常量时间比较校验令牌；空令牌永远无效。
+func (manager *Manager) Verify(provided string) bool {
+	if provided == "" {
+		return false
+	}
+	manager.mu.Lock()
+	expected := manager.token
+	manager.mu.Unlock()
+	return hmac.Equal([]byte(provided), []byte(expected))
+}
+
+// Rotate 生成新的复杂令牌、写盘并替换内存值；旧令牌立即失效。
+// 只有已持有当前令牌的调用方才能触发（由 HTTP handler 前置校验保证）。
+func (manager *Manager) Rotate() (string, error) {
+	generated, err := generateToken()
+	if err != nil {
+		return "", err
+	}
+	if err := manager.persist(generated); err != nil {
+		return "", err
+	}
+	manager.mu.Lock()
+	manager.token = generated
+	manager.mu.Unlock()
+	return generated, nil
+}
+
+// generateToken 生成 32 字节 CSPRNG 随机令牌（64 位十六进制）。
+func generateToken() (string, error) {
+	randomBytes := make([]byte, tokenBytes)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(randomBytes), nil
+}
+
+// persist 以 0600 权限写入令牌文件。
+func (manager *Manager) persist(token string) error {
+	if err := os.MkdirAll(filepath.Dir(manager.filePath), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(manager.filePath, []byte(token+"\n"), 0o600)
 }

@@ -31,10 +31,10 @@
 ### 启动
 
 ```bash
-WSSHGO_LISTEN=":8088" WSSHGO_ADMIN_PASS="<ADMIN_PASSWORD>" WSSHGO_TOKEN_SECRET="<FIXED_SECRET>" WSSHGO_WEB_DIR="./web/dist" ./wsshgo
+WSSHGO_LISTEN=":8088" WSSHGO_TOKEN_SECRET="<FIXED_SECRET>" WSSHGO_WEB_DIR="./web/dist" ./wsshgo
 ```
 
-打开 `http://<主机IP>:8088/`，账号 `admin`，密码为 `WSSHGO_ADMIN_PASS`。
+打开 `http://<主机IP>:8088/`，在登录页填入访问令牌。首次启动会自动生成复杂令牌并打印到启动日志；页面上的「生成复杂令牌」按钮可凭当前令牌一键轮换（旧令牌立即失效）。
 
 ### 前端构建
 
@@ -59,7 +59,8 @@ cd web && sh build.sh
 
 | 端点 | 用途 |
 |---|---|
-| `POST /api/login` | 登录取 token |
+| `GET /api/auth/verify` | 校验访问令牌（带 Authorization） |
+| `POST /api/auth/rotate` | 生成新令牌替换旧令牌（带当前 Authorization） |
 | `POST /api/term` | 建持久终端 |
 | `GET /api/terms` | 列已保存会话 |
 | `GET /api/term/ws?token=&term_id=` | 终端 WebSocket（回放+双向字节） |
@@ -68,8 +69,8 @@ cd web && sh build.sh
 | `POST /mcp` | MCP streamable-http 端点 |
 
 ```bash
-curl -s -X POST http://<主机IP>:8088/api/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"<ADMIN_PASSWORD>"}'
-# {"token":"admin.17979..."}
+curl -s -X POST http://<主机IP>:8088/api/auth/rotate -H 'Authorization: Bearer <当前令牌>'
+# {"token":"<64位十六进制新令牌>"}
 ```
 
 ```bash
@@ -82,9 +83,8 @@ curl -s -H 'Authorization: Bearer <token>' 'http://<主机IP>:8088/api/system/st
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `WSSHGO_LISTEN` | `:8088` | 监听地址（前端与 API 同源） |
-| `WSSHGO_ADMIN_USER` | `admin` | 管理员账号 |
-| `WSSHGO_ADMIN_PASS` | `wsshgo-poc` | 管理员密码 |
-| `WSSHGO_TOKEN_SECRET` | 随机 | 令牌签名与密码加密密钥，部署需固定 |
+| `WSSHGO_TOKEN` | 首次启动生成并落盘 | 单用户访问令牌；不设则自动生成复杂令牌，页面也可一键轮换 |
+| `WSSHGO_TOKEN_SECRET` | 随机 | 会话密码加密密钥，部署需固定 |
 | `WSSHGO_DATA_DIR` | `./data` | 数据目录（会话、轨迹、拦截规则） |
 | `WSSHGO_KEY_DIRS` | 空 | 私钥搜索目录，冒号分隔 |
 | `WSSHGO_WEB_DIR` | `./web/dist` | 前端构建产物目录 |

@@ -7,8 +7,8 @@ import {
   type HTMLAttributes,
   type RefObject,
 } from "react";
-import { createTerminal, getTerminals, login } from "../core/api";
-import { getToken, setToken } from "../core/auth";
+import { createTerminal, getTerminals, rotateToken, verifyToken } from "../core/api";
+import { clearToken, getToken, setToken } from "../core/auth";
 import type { SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
 import ConnectionDialog, { type ConnectionSubmitDetail } from "./ConnectionDialog";
 import SystemPanel from "./SystemPanel";
@@ -36,7 +36,7 @@ const EMPTY_PRIVATE_KEY_PATH = "";
 const NARROW_LAYOUT_BREAKPOINT = 900;
 const SESSIONS_REFRESH_MS = 2000;
 
-type LoginSubmitDetail = { username: string; password: string };
+type LoginSubmitDetail = { token: string };
 type SessionEntry = StoredSession;
 
 declare global {
@@ -246,7 +246,7 @@ function TopBar({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void; 
           <PlusIcon size={15} /> 新增连接
         </button>
         <span style={{ color: "var(--wssh-muted)", display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--wssh-text-sm)", marginLeft: "var(--wssh-space-2)" }}>
-          <UserIcon size={16} /> admin
+          <UserIcon size={16} /> 令牌访问
         </span>
       </div>
     </header>
@@ -419,6 +419,15 @@ export default function App() {
   const loginRef = useRef<HTMLElement>(null);
   const isNarrow = useIsNarrow();
 
+  // 启动时校验已保存的令牌；轮换后旧令牌失效时自动回到登录页。
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    verifyToken().catch(() => {
+      clearToken();
+      setIsAuthenticated(false);
+    });
+  }, [isAuthenticated]);
+
   // 会话列表全部来自后端 API；前端只消费。轮询感知 MCP/其它浏览器建的会话。
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -441,13 +450,32 @@ export default function App() {
     const loginElement = loginRef.current;
     if (!loginElement) return;
     const handleLoginSubmit = (event: Event) => {
-      const { username, password } = (event as CustomEvent<LoginSubmitDetail>).detail;
-      login(username, password)
-        .then((response) => { setToken(response.token); setErrorMessage(null); setIsAuthenticated(true); })
-        .catch(() => setErrorMessage("登录失败，请检查账号和密码"));
+      const { token } = (event as CustomEvent<LoginSubmitDetail>).detail;
+      setToken(token);
+      verifyToken()
+        .then(() => { setErrorMessage(null); setIsAuthenticated(true); })
+        .catch(() => { clearToken(); setErrorMessage("访问令牌无效"); });
+    };
+    const handleTokenRotate = () => {
+      const wcElement = loginElement as HTMLElement & { setNewToken?: (token: string) => void };
+      const currentToken = getToken() || "";
+      rotateToken(currentToken)
+        .then(({ token }) => {
+          setToken(token);
+          wcElement.setNewToken?.(token);
+          setErrorMessage("已生成新令牌，请妥善保存（旧令牌已失效）");
+          setIsAuthenticated(true);
+        })
+        .catch(() => {
+          setErrorMessage("生成失败：请先填入当前有效令牌");
+        });
     };
     loginElement.addEventListener("login-submit", handleLoginSubmit);
-    return () => loginElement.removeEventListener("login-submit", handleLoginSubmit);
+    loginElement.addEventListener("token-rotate", handleTokenRotate);
+    return () => {
+      loginElement.removeEventListener("login-submit", handleLoginSubmit);
+      loginElement.removeEventListener("token-rotate", handleTokenRotate);
+    };
   }, [isAuthenticated]);
 
   const handleConnectionSubmit = useCallback((detail: ConnectionSubmitDetail) => {

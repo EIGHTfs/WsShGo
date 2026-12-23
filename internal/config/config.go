@@ -16,10 +16,6 @@ const (
 	// 取值理由：常规 PTY 输出远小于此值，8KB 是吞吐与系统调用开销的平衡点。
 	ReadChunkBytes = 8192
 
-	// 登录令牌的有效时长。
-	// 取值理由：PoC 场景够用；过期后需重新登录。
-	TokenTTLSeconds = 24 * 60 * 60
-
 	// 轨迹文件默认目录名（相对数据目录）。
 	// 取值理由：轨迹与凭据/库同放本地数据根，避免 CIFS 文件锁问题。
 	TraceSubdirectory = "traces"
@@ -32,8 +28,7 @@ const (
 type Config struct {
 	ListenAddr  string
 	DataDir     string
-	AdminUser   string
-	AdminPass   string
+	Token       string
 	TokenSecret string
 	WebDir      string
 }
@@ -44,8 +39,7 @@ func Load() Config {
 	return Config{
 		ListenAddr:  envOrDefault("WSSHGO_LISTEN", ":8088"),
 		DataDir:     envOrDefault("WSSHGO_DATA_DIR", "./data"),
-		AdminUser:   envOrDefault("WSSHGO_ADMIN_USER", "admin"),
-		AdminPass:   envOrDefault("WSSHGO_ADMIN_PASS", "wsshgo-poc"),
+		Token:       os.Getenv("WSSHGO_TOKEN"),
 		TokenSecret: os.Getenv("WSSHGO_TOKEN_SECRET"),
 		WebDir:      envOrDefault("WSSHGO_WEB_DIR", "./web/dist"),
 	}

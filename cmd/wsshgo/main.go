@@ -18,7 +18,12 @@ import (
 
 func main() {
 	appConfig := config.Load()
-	authManager := auth.NewManager(appConfig)
+	authManager, err := auth.NewManager(appConfig.DataDir, appConfig.Token)
+	if err != nil {
+		log.Fatalf("init auth: %v", err)
+	}
+	// 令牌是单用户唯一凭据；首次启动生成时打印一次供部署方取用。
+	log.Printf("access token: %s", authManager.Token())
 	terminalManager := terminal.NewTerminalManager(
 		config.TermIdleGraceSeconds,
 		config.ScrollbackCapBytes,

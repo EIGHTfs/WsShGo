@@ -1,5 +1,4 @@
 import type {
-  LoginResponse,
   TerminalCreateResponse,
   TermCreateRequest,
   SystemStats,
@@ -32,8 +31,35 @@ async function postJson<TResponse>(path: string, body: unknown): Promise<TRespon
   return (await response.json()) as TResponse;
 }
 
-export async function login(username: string, password: string): Promise<LoginResponse> {
-  return postJson<LoginResponse>("/api/login", { username, password });
+// 校验当前令牌是否有效；用于已保存令牌的自动登录判断。
+export async function verifyToken(): Promise<void> {
+  const token = getToken();
+  if (!token) {
+    throw new Error("no token");
+  }
+  const response = await fetch(withVersion(`${API_BASE}/api/auth/verify`), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error("invalid token");
+  }
+}
+
+// 轮换令牌：必须持有当前有效令牌；成功后旧令牌立即失效。
+export async function rotateToken(currentToken?: string): Promise<{ token: string }> {
+  const token = currentToken || getToken();
+  const response = await fetch(withVersion(`${API_BASE}/api/auth/rotate`), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({}),
+  });
+  if (!response.ok) {
+    throw new Error(`rotate failed: ${response.status}`);
+  }
+  return await response.json();
 }
 
 export async function createTerminal(request: TermCreateRequest): Promise<TerminalCreateResponse> {

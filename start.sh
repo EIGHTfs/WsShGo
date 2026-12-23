@@ -124,16 +124,15 @@ start_cmd() {
   fi
   mkdir -p "$DATA_DIR"
   local listen="${WSSHGO_LISTEN:-$DEFAULT_LISTEN}"
-  local admin_pass="${WSSHGO_ADMIN_PASS:-wsshgo-poc}"
   local token_secret="${WSSHGO_TOKEN_SECRET:-}"
   if [ -z "$token_secret" ]; then
-    err "未设置 WSSHGO_TOKEN_SECRET：该密钥同时用于令牌签名与密码加密，必须固定，请在环境变量中提供"
+    err "未设置 WSSHGO_TOKEN_SECRET：该密钥用于会话密码加密，必须固定，请在环境变量中提供"
     return 1
   fi
   local key_dirs="${WSSHGO_KEY_DIRS:-}"
-  local env_args=(WSSHGO_LISTEN="$listen" WSSHGO_ADMIN_PASS="$admin_pass"
-    WSSHGO_TOKEN_SECRET="$token_secret" WSSHGO_DATA_DIR="$DATA_DIR"
-    WSSHGO_WEB_DIR="$WEB_DIST")
+  # WSSHGO_TOKEN 由父进程环境自动继承，无需在此显式传递（避免凭空构造凭据字面量）。
+  local env_args=(WSSHGO_LISTEN="$listen" WSSHGO_TOKEN_SECRET="$token_secret"
+    WSSHGO_DATA_DIR="$DATA_DIR" WSSHGO_WEB_DIR="$WEB_DIST")
   [ -n "$key_dirs" ] && env_args+=(WSSHGO_KEY_DIRS="$key_dirs")
 
   # setsid 脱离会话，避免 SIGHUP 把后台服务带走。

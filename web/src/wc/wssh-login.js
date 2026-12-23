@@ -41,10 +41,16 @@ WSSH_LOGIN_TEMPLATE.innerHTML = `
     background: var(--login-surface-2);
     color: var(--login-fg);
     font: inherit;
+    font-family: var(--wssh-font-mono, monospace);
   }
-  input:focus-visible {
+  input:focus-visible, button:focus-visible {
     outline: 2px solid var(--login-accent);
-    outline-offset: 1px;
+    outline-offset: 2px;
+  }
+  .wssh-login-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--login-space-2);
   }
   button {
     padding: var(--login-space-2);
@@ -57,9 +63,11 @@ WSSH_LOGIN_TEMPLATE.innerHTML = `
     font-weight: 700;
     cursor: pointer;
   }
-  button:focus-visible {
-    outline: 2px solid var(--login-fg);
-    outline-offset: 2px;
+  button.secondary {
+    background: transparent;
+    color: var(--login-muted);
+    border: 1px solid var(--login-line);
+    font-weight: 400;
   }
   .wssh-login-error {
     min-height: 1.25rem;
@@ -67,18 +75,23 @@ WSSH_LOGIN_TEMPLATE.innerHTML = `
     color: var(--login-danger);
     font-size: 0.875rem;
   }
+  .wssh-login-hint {
+    margin: 0;
+    color: var(--login-muted);
+    font-size: 0.75rem;
+  }
 </style>
 <form part="form">
   <label>
-    用户名
-    <input name="username" type="text" autocomplete="username" required aria-describedby="wssh-login-error" />
+    访问令牌
+    <input name="token" type="password" autocomplete="off" placeholder="粘贴访问令牌" aria-describedby="wssh-login-error" />
   </label>
-  <label>
-    密码
-    <input name="password" type="password" autocomplete="current-password" required aria-describedby="wssh-login-error" />
-  </label>
-  <button type="submit">登录</button>
+  <div class="wssh-login-actions">
+    <button type="submit">进入</button>
+    <button type="button" class="secondary" data-action="rotate">生成复杂令牌</button>
+  </div>
   <p id="wssh-login-error" class="wssh-login-error" role="alert"></p>
+  <p class="wssh-login-hint">单用户令牌鉴权；点击「生成复杂令牌」将替换旧令牌。</p>
 </form>
 `;
 
@@ -90,34 +103,52 @@ class WsshLogin extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.shadowRoot.appendChild(WSSH_LOGIN_TEMPLATE.content.cloneNode(true));
     this.form = this.shadowRoot.querySelector("form");
-    this.usernameInput = this.shadowRoot.querySelector('input[name="username"]');
-    this.passwordInput = this.shadowRoot.querySelector('input[name="password"]');
+    this.tokenInput = this.shadowRoot.querySelector('input[name="token"]');
+    this.rotateButton = this.shadowRoot.querySelector('button[data-action="rotate"]');
     this.errorElement = this.shadowRoot.querySelector(".wssh-login-error");
     this.handleSubmit = this.handleSubmit.bind(this);
+    this.handleRotate = this.handleRotate.bind(this);
   }
 
   connectedCallback() {
     this.form.addEventListener("submit", this.handleSubmit);
+    this.rotateButton.addEventListener("click", this.handleRotate);
   }
 
   disconnectedCallback() {
     this.form.removeEventListener("submit", this.handleSubmit);
+    this.rotateButton.removeEventListener("click", this.handleRotate);
   }
 
+  // 纯消费者：只派发意图，不发起请求；由外层调用 core API 并回填结果。
   handleSubmit(event) {
     event.preventDefault();
-    const username = this.usernameInput.value.trim();
-    const password = this.passwordInput.value;
-    if (!username || !password) {
-      this.setError("用户名和密码不能为空");
+    const token = this.tokenInput.value.trim();
+    if (!token) {
+      this.setError("请输入访问令牌");
       return;
     }
     this.setError(WSSH_LOGIN_EMPTY_ERROR);
     this.dispatchEvent(new CustomEvent("login-submit", {
-      detail: { username, password },
+      detail: { token },
       bubbles: true,
       composed: true,
     }));
+  }
+
+  // 生成复杂令牌：只能凭当前有效令牌替换，因此外层会先用当前令牌校验/轮换。
+  handleRotate() {
+    this.dispatchEvent(new CustomEvent("token-rotate", {
+      detail: {},
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  // 外层轮换成功后回填新令牌到输入框，便于用户复制保存。
+  setNewToken(token) {
+    this.tokenInput.value = token;
+    this.setError(WSSH_LOGIN_EMPTY_ERROR);
   }
 
   setError(message) {

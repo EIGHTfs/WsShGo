@@ -17,8 +17,10 @@ import (
 // ServeHTTP 分发所有请求。PoC 用标准库路由，不引第三方框架。
 func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request) {
 	switch {
-	case request.URL.Path == "/api/login" && request.Method == http.MethodPost:
-		router.handleLogin(responseWriter, request)
+	case request.URL.Path == "/api/auth/verify" && request.Method == http.MethodGet:
+		router.handleVerifyToken(responseWriter, request)
+	case request.URL.Path == "/api/auth/rotate" && request.Method == http.MethodPost:
+		router.handleRotateToken(responseWriter, request)
 	case request.URL.Path == "/api/term" && request.Method == http.MethodPost:
 		router.handleCreateTerminal(responseWriter, request)
 	case request.URL.Path == "/api/terms" && request.Method == http.MethodGet:
@@ -43,22 +45,28 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 	}
 }
 
-// handleLogin 校验账号密码并签发令牌。
-func (router *Router) handleLogin(responseWriter http.ResponseWriter, request *http.Request) {
-	var credentials struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(request.Body).Decode(&credentials); err != nil {
-		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "bad request"})
+// handleVerifyToken 校验当前令牌是否有效（前端登录页用）。
+func (router *Router) handleVerifyToken(responseWriter http.ResponseWriter, request *http.Request) {
+	if !router.authManager.Verify(tokenFromRequest(request)) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	token, ok := router.authManager.Login(credentials.Username, credentials.Password)
-	if !ok {
-		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleRotateToken 生成新令牌替换旧令牌；必须持有当前有效令牌才能调用。
+// 新令牌落盘，旧令牌立即失效；调用方拿到新令牌后需替换本地保存的令牌。
+func (router *Router) handleRotateToken(responseWriter http.ResponseWriter, request *http.Request) {
+	if !router.authManager.Verify(tokenFromRequest(request)) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	writeJSON(responseWriter, http.StatusOK, map[string]string{"token": token})
+	newToken, err := router.authManager.Rotate()
+	if err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"token": newToken})
 }
 
 // handleCreateTerminal 建立一条新的 SSH 持久终端，返回 termID 供后续重连复用。

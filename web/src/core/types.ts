@@ -1,5 +1,5 @@
-// 与后端 /api/term、/api/login 的 JSON 契约一一对应，字段名不做前端侧改写。
-export interface LoginResponse {
+// 与后端 /api/term、/api/auth/rotate 的 JSON 契约一一对应，字段名不做前端侧改写。
+export interface RotateTokenResponse {
   token: string;
 }
 
