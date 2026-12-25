@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"wsshgo/internal/auth"
+	"wsshgo/internal/prefs"
 	"wsshgo/internal/sessionstore"
 	"wsshgo/internal/terminal"
 	"wsshgo/internal/trace"
@@ -59,14 +60,16 @@ type Router struct {
 	diskPath    string
 	webDir      string
 	store       *sessionstore.Store
+	prefsStore  *prefs.Store
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
 // diskPath 是数据目录所在路径，系统状态接口用它查磁盘占用。
 // webDir 是前端构建产物目录；由本服务直接托管，前端与 API 同源，无需反向代理。
 // store 提供会话元数据（含解密后的密码），供目标机系统信息采集使用。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store) *Router {
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, store: store}
+// prefsStore 提供外观偏好与上传字体/背景资源。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store) *Router {
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, store: store, prefsStore: prefsStore}
 }
 
 // serveFrontend 托管前端静态资源并做 SPA 回退。
@@ -74,6 +77,19 @@ func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcp
 func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request *http.Request) bool {
 	if router.webDir == "" {
 		return false
+	}
+	// 上传的字体与背景图直接从数据目录提供，与前端产物同源，不需要额外静态服务。
+	if router.prefsStore != nil {
+		if strings.HasPrefix(request.URL.Path, "/assets/fonts/") {
+			fileName := filepath.Base(request.URL.Path)
+			http.ServeFile(responseWriter, request, filepath.Join(router.prefsStore.FontsDir(), fileName))
+			return true
+		}
+		if strings.HasPrefix(request.URL.Path, "/assets/backgrounds/") {
+			fileName := filepath.Base(request.URL.Path)
+			http.ServeFile(responseWriter, request, filepath.Join(router.prefsStore.BackgroundsDir(), fileName))
+			return true
+		}
 	}
 	// 清理路径并校验越界：只服务 webDir 下的文件。
 	// 根路径清理后为 "."，属于合法请求，交给后面的 index.html 回退处理。

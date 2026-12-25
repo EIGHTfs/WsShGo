@@ -10,6 +10,7 @@ import (
 	"wsshgo/internal/guard"
 	"wsshgo/internal/httpapi"
 	"wsshgo/internal/mcpserver"
+	"wsshgo/internal/prefs"
 	"wsshgo/internal/sessionstore"
 	"wsshgo/internal/sshsvc"
 	"wsshgo/internal/terminal"
@@ -76,7 +77,11 @@ func main() {
 
 	// MCP Server 与 HTTP/WS 共享同一个 TerminalManager：AI 和人操作同一条 PTY。
 	mcpHandler := mcpserver.NewHandler(terminalManager, traceRecorder)
-	router := httpapi.NewRouter(terminalManager, authManager, mcpHandler, traceRecorder, appConfig.DataDir, appConfig.WebDir, sessionStore)
+	prefsStore, err := prefs.NewStore(appConfig.DataDir)
+	if err != nil {
+		log.Fatalf("init prefs store: %v", err)
+	}
+	router := httpapi.NewRouter(terminalManager, authManager, mcpHandler, traceRecorder, appConfig.DataDir, appConfig.WebDir, sessionStore, prefsStore)
 
 	log.Printf("WsShGo PoC listening on %s (MCP at /mcp, trace at /api/traces)", appConfig.ListenAddr)
 	if err := http.ListenAndServe(appConfig.ListenAddr, router); err != nil {

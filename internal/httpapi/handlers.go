@@ -28,6 +28,14 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleListTerminals(responseWriter, request)
 	case request.URL.Path == "/api/files" && request.Method == http.MethodGet:
 		router.handleListFiles(responseWriter, request)
+	case request.URL.Path == "/api/prefs" && request.Method == http.MethodGet:
+		router.handleGetPrefs(responseWriter, request)
+	case request.URL.Path == "/api/prefs" && request.Method == http.MethodPut:
+		router.handlePutPrefs(responseWriter, request)
+	case request.URL.Path == "/api/upload/font" && request.Method == http.MethodPost:
+		router.handleUploadFont(responseWriter, request)
+	case request.URL.Path == "/api/upload/background" && request.Method == http.MethodPost:
+		router.handleUploadBackground(responseWriter, request)
 	case request.URL.Path == "/api/term/ws" && request.Method == http.MethodGet:
 		router.handleTerminalWebsocket(responseWriter, request)
 	case request.URL.Path == "/api/health":

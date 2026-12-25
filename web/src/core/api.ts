@@ -5,6 +5,8 @@ import type {
   TraceRecord,
   StoredSession,
   DirectoryListing,
+  Preferences,
+  UploadResponse,
 } from "./types";
 import { getToken } from "./auth";
 import { withVersion } from "./version";
@@ -15,13 +17,13 @@ const runtimeConfig = (
 ).__WEBSSH_CONFIG__;
 const API_BASE = runtimeConfig?.apiBase ?? "";
 
-async function postJson<TResponse>(path: string, body: unknown): Promise<TResponse> {
+// 所有写接口都靠这里带上的访问令牌通过鉴权。
+async function sendJson<TResponse>(method: string, path: string, body: unknown): Promise<TResponse> {
   const token = getToken();
   const response = await fetch(withVersion(`${API_BASE}${path}`), {
-    method: "POST",
+    method,
     headers: {
       "Content-Type": "application/json",
-      // 登录接口没有 token 也不校验；其它接口靠这里带上的令牌通过鉴权。
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
@@ -30,6 +32,14 @@ async function postJson<TResponse>(path: string, body: unknown): Promise<TRespon
     throw new Error(`${path} 请求失败: HTTP ${response.status}`);
   }
   return (await response.json()) as TResponse;
+}
+
+async function postJson<TResponse>(path: string, body: unknown): Promise<TResponse> {
+  return await sendJson<TResponse>("POST", path, body);
+}
+
+async function putJson<TResponse>(path: string, body: unknown): Promise<TResponse> {
+  return await sendJson<TResponse>("PUT", path, body);
 }
 
 // 校验当前令牌是否有效；用于已保存令牌的自动登录判断。
@@ -91,6 +101,30 @@ async function getAuthenticated<T>(path: string): Promise<T> {
 export async function getTerminals(): Promise<StoredSession[]> {
   const result = await getAuthenticated<{ terms: StoredSession[] }>("/api/terms");
   return result.terms;
+}
+
+// 外观偏好：后端 JSON 权威，前端启动时读取、调节时保存。
+export async function getPreferences(): Promise<Preferences> {
+  return await getAuthenticated<Preferences>("/api/prefs");
+}
+
+export async function savePreferences(preferences: Preferences): Promise<Preferences> {
+  return await putJson<Preferences>("/api/prefs", preferences);
+}
+
+// 上传字体或背景图；kind 决定服务端目录与扩展名白名单。
+export async function uploadAsset(kind: "font" | "background", file: File): Promise<UploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(withVersion(`${API_BASE}/api/upload/${kind}`), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${getToken() ?? ""}` },
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(`upload failed: ${response.status}`);
+  }
+  return await response.json();
 }
 
 // 列目标主机目录：文件管理只用它浏览，路径与条目都由后端解析。

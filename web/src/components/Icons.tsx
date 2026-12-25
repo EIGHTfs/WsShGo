@@ -177,3 +177,13 @@ export function RefreshIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+// 上传图标。
+export function UploadIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 16V4M7 9l5-5 5 5" />
+      <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+    </IconBase>
+  );
+}

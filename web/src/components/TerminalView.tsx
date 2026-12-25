@@ -1,12 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+import { FitAddon, type FitAddon as FitAddonType } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { getToken } from "../core/auth";
 import { connectTerminalWS } from "../core/terminal";
+import { resolveFontFamily } from "../core/appearance";
+import type { Preferences } from "../core/types";
 
-const TERMINAL_FONT_SIZE = 14;
-const TERMINAL_LINE_HEIGHT = 1.2;
 const TERMINAL_CURSOR_BLINK = true;
 // 终端必须用等宽字体：读 --wssh-font（无衬线）会让 xterm 字符宽度算错、字被拉散。
 const FONT_FAMILY_FALLBACK = '"JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace';
@@ -27,7 +27,8 @@ function readCssToken(name: string, fallback: string): string {
 
 function readTerminalTheme() {
   return {
-    background: readCssToken("--wssh-bg", TOKEN_FALLBACK.bg),
+    // 背景透明：让整页背景层（纯色/图片/CSS 动画）透出来，xterm 只画字与光标。
+    background: "transparent",
     foreground: readCssToken("--wssh-fg", TOKEN_FALLBACK.fg),
     cursor: readCssToken("--wssh-accent", TOKEN_FALLBACK.accent),
     selectionBackground: readCssToken("--wssh-muted", TOKEN_FALLBACK.muted),
@@ -36,10 +37,14 @@ function readTerminalTheme() {
 
 export type TerminalViewProps = {
   termId: string | null;
+  preferences: Preferences;
 };
 
-export default function TerminalView({ termId }: TerminalViewProps) {
+export default function TerminalView({ termId, preferences }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // 持有实例引用，偏好滑块变化时无需重建 WS 就能实时更新 xterm 选项。
+  const terminalRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddonType | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -53,13 +58,15 @@ export default function TerminalView({ termId }: TerminalViewProps) {
     }
 
     const terminal = new Terminal({
-      fontFamily: readCssToken("--wssh-font-mono", FONT_FAMILY_FALLBACK),
-      fontSize: TERMINAL_FONT_SIZE,
-      lineHeight: TERMINAL_LINE_HEIGHT,
+      fontFamily: resolveFontFamily(preferences.font_family),
+      fontSize: preferences.font_size,
+      lineHeight: preferences.line_height,
       cursorBlink: TERMINAL_CURSOR_BLINK,
       theme: readTerminalTheme(),
     });
+    terminalRef.current = terminal;
     const fitAddon = new FitAddon();
+    fitAddonRef.current = fitAddon;
     terminal.loadAddon(fitAddon);
     terminal.open(container);
     // 不能在 open() 后同步 fit()：此刻 CSS grid 的 1fr 列尚未完成最终收缩，
@@ -127,6 +134,8 @@ export default function TerminalView({ termId }: TerminalViewProps) {
       dataSubscription.dispose();
       connection.close();
       terminal.dispose();
+      terminalRef.current = null;
+      fitAddonRef.current = null;
     };
   }, [termId]);
 
@@ -148,13 +157,30 @@ export default function TerminalView({ termId }: TerminalViewProps) {
     );
   }
 
+  // 设置面板调节字体/字号/行高时实时更新 xterm，无需重连会话；字体变宽后重算 fit。
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal) {
+      return;
+    }
+    terminal.options.fontFamily = resolveFontFamily(preferences.font_family);
+    terminal.options.fontSize = preferences.font_size;
+    terminal.options.lineHeight = preferences.line_height;
+    try {
+      fitAddonRef.current?.fit();
+    } catch {
+      // 容器尺寸为 0 时忽略。
+    }
+  }, [preferences.font_family, preferences.font_size, preferences.line_height]);
+
   return (
     <div
       ref={containerRef}
       className="terminal-view"
       // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
       // 不裁剪会溢出容器、覆盖右侧系统面板。
-      style={{ width: "100%", height: "100%", overflow: "hidden", background: "var(--wssh-bg)" }}
+      // 终端容器透明：让整页背景层（纯色/图片/CSS 动画）透出，xterm 自身已设 transparent。
+      style={{ width: "100%", height: "100%", overflow: "hidden", background: "transparent" }}
     />
   );
 }

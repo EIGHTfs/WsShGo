@@ -7,11 +7,13 @@ import {
   type HTMLAttributes,
   type RefObject,
 } from "react";
-import { createTerminal, getTerminals, rotateToken, verifyToken } from "../core/api";
+import { createTerminal, getPreferences, getTerminals, rotateToken, verifyToken } from "../core/api";
+import { applyPreferencesToRoot } from "../core/appearance";
 import { clearToken, getToken, setToken } from "../core/auth";
-import type { SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
+import type { Preferences, SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
 import ConnectionDialog, { type ConnectionSubmitDetail } from "./ConnectionDialog";
 import FilePanel from "./FilePanel";
+import SettingsPanel from "./SettingsPanel";
 import SystemPanel from "./SystemPanel";
 import TerminalView from "./TerminalView";
 import TracePanel from "./TracePanel";
@@ -38,7 +40,7 @@ const EMPTY_PRIVATE_KEY_PATH = "";
 const NARROW_LAYOUT_BREAKPOINT = 900;
 const SESSIONS_REFRESH_MS = 2000;
 // 左栏三视图：会话树 / 轨迹 / 文件管理，共用同一块区域，终端始终不动。
-type LeftView = "sessions" | "traces" | "files";
+type LeftView = "sessions" | "traces" | "files" | "settings";
 // 左栏宽度：默认 320px 够放文件名与轨迹两行卡片；可在 200–480px 间拖拽调整并记住。
 const LEFT_PANE_DEFAULT_WIDTH = 320;
 const LEFT_PANE_MIN_WIDTH = 200;
@@ -50,8 +52,9 @@ const LEFT_VIEW_LABELS: Record<LeftView, string> = {
   sessions: "会话",
   traces: "轨迹",
   files: "文件",
+  settings: "设置",
 };
-const LEFT_VIEW_ORDER: LeftView[] = ["sessions", "traces", "files"];
+const LEFT_VIEW_ORDER: LeftView[] = ["sessions", "traces", "files", "settings"];
 
 type LoginSubmitDetail = { token: string };
 type SessionEntry = StoredSession;
@@ -83,6 +86,76 @@ function useIsNarrow(): boolean {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
   return isNarrow;
+}
+
+// 背景动画样式：轻量 CSS 动画，不启 canvas 粒子，避免 NAS 上 CPU 过载。
+const BACKGROUND_STYLE_ELEMENT_ID = "wsshgo-background-animations";
+const BACKGROUND_ANIMATION_CSS = `
+@keyframes wsshgo-gradient-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes wsshgo-grid-drift {
+  0% { background-position: 0px 0px; }
+  100% { background-position: 40px 40px; }
+}
+`;
+
+// BackgroundLayer 是整页背景层：位于所有面板之下，xterm 背景透明后透出。
+// 模糊/透明度/暗色蒙版分别作用于背景层，保证终端文字始终可读。
+function BackgroundLayer({ preferences }: { preferences: Preferences }) {
+  useEffect(() => {
+    if (document.getElementById(BACKGROUND_STYLE_ELEMENT_ID)) {
+      return;
+    }
+    const styleElement = document.createElement("style");
+    styleElement.id = BACKGROUND_STYLE_ELEMENT_ID;
+    styleElement.textContent = BACKGROUND_ANIMATION_CSS;
+    document.head.appendChild(styleElement);
+  }, []);
+
+  const mode = preferences.background_mode;
+  let backgroundCSS: React.CSSProperties = { background: "var(--wssh-bg)" };
+  if (mode === "image" && preferences.background_image) {
+    backgroundCSS = {
+      backgroundImage: `url("${encodeURI(preferences.background_image)}")`,
+      backgroundSize: "cover",
+      backgroundPosition: "center",
+    };
+  } else if (mode === "animated-gradient") {
+    backgroundCSS = {
+      backgroundImage: "linear-gradient(120deg, #0b1220, #12355b, #1a6fb3, #0b1220)",
+      backgroundSize: "300% 300%",
+      animation: "wsshgo-gradient-flow 18s ease infinite",
+    };
+  } else if (mode === "animated-grid") {
+    backgroundCSS = {
+      backgroundColor: "var(--wssh-bg)",
+      backgroundImage: "linear-gradient(rgba(79,156,249,0.12) 1px, transparent 1px), linear-gradient(90deg, rgba(79,156,249,0.12) 1px, transparent 1px)",
+      backgroundSize: "40px 40px",
+      animation: "wsshgo-grid-drift 4s linear infinite",
+    };
+  }
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 0,
+        pointerEvents: "none",
+        ...backgroundCSS,
+        filter: preferences.background_blur > 0 ? `blur(${preferences.background_blur}px)` : undefined,
+        opacity: preferences.background_opacity,
+      }}
+    >
+      {/* 暗色蒙版叠在背景上，图片/动画过亮时仍能看清终端文字。 */}
+      {preferences.background_overlay > 0 && (
+        <div style={{ position: "absolute", inset: 0, background: `rgba(11, 18, 32, ${preferences.background_overlay})` }} />
+      )}
+    </div>
+  );
 }
 
 // 品牌标记：SVG 终端图标 + 名称，替代原 $_ 文本。
@@ -215,7 +288,7 @@ function IconRail({ leftView, onChangeLeftView, onOpenConnection }: {
           <PlugIcon size={18} />
         </RailButton>
       </div>
-      <RailButton title="设置" onClick={() => {}}>
+      <RailButton title="设置" active={leftView === "settings"} onClick={() => onChangeLeftView("settings")}>
         <SettingsIcon size={18} />
       </RailButton>
     </nav>
@@ -389,7 +462,7 @@ function SessionSidebar({ sessions, activeTermId, onSelect, compact = false }: {
   );
 }
 
-function TerminalTabs({ sessions, activeTermId, onSelect }: { sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void }) {
+function TerminalTabs({ sessions, activeTermId, onSelect, preferences }: { sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; preferences: Preferences }) {
   return (
     <section style={{ display: "grid", gridTemplateRows: "auto 1fr", minWidth: 0, minHeight: 0 }}>
       <div style={{ display: "flex", gap: 2, borderBottom: "1px solid var(--wssh-line)", overflow: "auto", background: "var(--wssh-surface-2)" }}>
@@ -405,23 +478,28 @@ function TerminalTabs({ sessions, activeTermId, onSelect }: { sessions: SessionE
           </button>
         ))}
       </div>
-      <div style={{ minHeight: 0 }}><TerminalView termId={activeTermId} /></div>
+      <div style={{ minHeight: 0 }}><TerminalView termId={activeTermId} preferences={preferences} /></div>
     </section>
   );
 }
 
-// LeftPane 按 leftView 渲染左栏内容：三个视图共用同一块区域，终端始终不动。
-function LeftPane({ leftView, sessions, activeTermId, onSelect }: {
+// LeftPane 按 leftView 渲染左栏内容：四个视图共用同一块区域，终端始终不动。
+function LeftPane({ leftView, sessions, activeTermId, onSelect, preferences, onChangePreferences }: {
   leftView: LeftView;
   sessions: SessionEntry[];
   activeTermId: string | null;
   onSelect: (termId: string) => void;
+  preferences: Preferences;
+  onChangePreferences: (next: Preferences) => void;
 }) {
   if (leftView === "traces") {
     return <TracePanel termId={activeTermId} />;
   }
   if (leftView === "files") {
     return <FilePanel termId={activeTermId} />;
+  }
+  if (leftView === "settings") {
+    return <SettingsPanel preferences={preferences} onChange={onChangePreferences} />;
   }
   return <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />;
 }
@@ -494,11 +572,12 @@ function NarrowViewSwitch({ leftView, onChangeLeftView }: { leftView: LeftView; 
 }
 
 // WorkspaceView 是会话页主区：宽屏四栏（图标条/左栏/终端/主机信息），窄屏按视图切换。
-function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, onChangeLeftView, leftWidth, onStartResize, onOpenConnection }: {
+function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, onChangeLeftView, leftWidth, onStartResize, onOpenConnection, preferences, onChangePreferences }: {
   sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; isNarrow: boolean;
   leftView: LeftView; onChangeLeftView: (view: LeftView) => void;
   leftWidth: number; onStartResize: (event: React.MouseEvent) => void;
   onOpenConnection: () => void;
+  preferences: Preferences; onChangePreferences: (next: Preferences) => void;
 }) {
   if (isNarrow) {
     return (
@@ -509,10 +588,11 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, o
             <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
               <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
             </div>
-            <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+            <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} preferences={preferences} />
           </>
         ) : (
-          <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+          <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect}
+            preferences={preferences} onChangePreferences={onChangePreferences} />
         )}
       </div>
     );
@@ -521,7 +601,8 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, o
     <div style={{ display: "grid", gridTemplateColumns: `${ICON_RAIL_WIDTH}px ${leftWidth}px 1fr 260px`, minHeight: 0 }}>
       <IconRail leftView={leftView} onChangeLeftView={onChangeLeftView} onOpenConnection={onOpenConnection} />
       <div style={{ position: "relative", minWidth: 0, minHeight: 0, borderRight: "1px solid var(--wssh-line)" }}>
-        <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+        <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect}
+          preferences={preferences} onChangePreferences={onChangePreferences} />
         {/* 拖拽手柄：压在左栏右边缘，命中区 5px 宽但视觉上不占位。 */}
         <div
           onMouseDown={onStartResize}
@@ -529,7 +610,7 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, o
           style={{ position: "absolute", top: 0, right: -2, width: 5, height: "100%", cursor: "col-resize" }}
         />
       </div>
-      <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+      <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} preferences={preferences} />
       <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel termId={activeTermId ?? undefined} /></aside>
     </div>
   );
@@ -547,6 +628,28 @@ export default function App() {
   const loginRef = useRef<HTMLElement>(null);
   const isNarrow = useIsNarrow();
   const { width: leftWidth, startResize } = useLeftPaneWidth();
+  // 外观偏好来自后端 JSON；调节时先更新本地预览，SettingsPanel 防抖写回后端。
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
+
+  // 登录后拉取偏好并写入 CSS 变量；未登录时不请求以免 401。
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    getPreferences()
+      .then((loaded) => {
+        setPreferences(loaded);
+        applyPreferencesToRoot(loaded);
+      })
+      .catch(() => {
+        // 读取失败时保持默认外观，不阻塞界面。
+      });
+  }, [isAuthenticated]);
+
+  const handlePreferencesChange = useCallback((next: Preferences) => {
+    setPreferences(next);
+    applyPreferencesToRoot(next);
+  }, []);
 
   // 启动时校验已保存的令牌；轮换后旧令牌失效时自动回到登录页。
   useEffect(() => {
@@ -646,21 +749,31 @@ export default function App() {
     }
   };
 
+  const activePreferences = preferences ?? {
+    font_family: "JetBrains Mono", font_size: 14, line_height: 1.2,
+    background_mode: "solid", background_image: "", background_blur: 0,
+    background_opacity: 1.0, background_overlay: 0,
+  };
+
   return (
-    <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
-      <TopBar onOpenTraces={openTraces} onOpenConnection={() => setShowConnectionDialog(true)} />
-      {sessions.length > 0 ? (
-        <WorkspaceView sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
-          leftView={leftView} onChangeLeftView={setLeftView} leftWidth={leftWidth} onStartResize={startResize}
-          onOpenConnection={() => setShowConnectionDialog(true)} />
-      ) : (
-        <EmptyState onOpenConnection={() => setShowConnectionDialog(true)} onOpenTraces={() => setShowTraces(true)}
-          onOpenSession={setActiveTermId} sessions={sessions} isNarrow={isNarrow} />
-      )}
-      <BottomBar errorMessage={errorMessage} />
-      <ConnectionDialog open={showConnectionDialog} onClose={() => setShowConnectionDialog(false)}
-        onSubmit={handleConnectionSubmit} errorMessage={errorMessage ?? ""} isNarrow={isNarrow} />
-    </main>
+    <>
+      {preferences && <BackgroundLayer preferences={preferences} />}
+      <main style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: preferences ? "transparent" : "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
+        <TopBar onOpenTraces={openTraces} onOpenConnection={() => setShowConnectionDialog(true)} />
+        {sessions.length > 0 ? (
+          <WorkspaceView sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
+            leftView={leftView} onChangeLeftView={setLeftView} leftWidth={leftWidth} onStartResize={startResize}
+            onOpenConnection={() => setShowConnectionDialog(true)} preferences={activePreferences}
+            onChangePreferences={handlePreferencesChange} />
+        ) : (
+          <EmptyState onOpenConnection={() => setShowConnectionDialog(true)} onOpenTraces={() => setShowTraces(true)}
+            onOpenSession={setActiveTermId} sessions={sessions} isNarrow={isNarrow} />
+        )}
+        <BottomBar errorMessage={errorMessage} />
+        <ConnectionDialog open={showConnectionDialog} onClose={() => setShowConnectionDialog(false)}
+          onSubmit={handleConnectionSubmit} errorMessage={errorMessage ?? ""} isNarrow={isNarrow} />
+      </main>
+    </>
   );
 }
 

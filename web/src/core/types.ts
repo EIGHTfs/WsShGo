@@ -82,6 +82,30 @@ export interface DirectoryListing {
   entries: FileEntry[];
 }
 
+// 外观偏好，对应 GET/PUT /api/prefs；由后端 JSON 权威存储，前端纯消费。
+export interface Preferences {
+  font_family: string;
+  font_size: number;
+  line_height: number;
+  // solid | image | animated-gradient | animated-grid
+  background_mode: string;
+  // 上传背景图的资源路径（/assets/backgrounds/...）
+  background_image: string;
+  // 背景模糊像素 0–24
+  background_blur: number;
+  // 背景透明度 0.1–1.0
+  background_opacity: number;
+  // 暗色蒙版 0–0.8，保证背景图上文字可读
+  background_overlay: number;
+}
+
+// 上传响应，对应 POST /api/upload/font 与 /api/upload/background。
+export interface UploadResponse {
+  name: string;
+  path: string;
+  content_type: string;
+}
+
 // 一条 SSH 操作轨迹，对应 GET /api/traces。
 export interface TraceRecord {
   trace_id: string;

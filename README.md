@@ -21,6 +21,7 @@
 | 文件管理 | 只读浏览目标主机目录（面包屑/返回上级） | 左栏 / `/api/files?term_id=&path=` |
 | SSH 轨迹 | 命令与输出落盘、脱敏、哈希链 | 左栏 / `wssh_read_trace` |
 | 危险命令拦截 | 按配置文件拦截命令并记轨迹 | `guard-rules.json` |
+| 外观设置 | 字体（含上传）、动态/静态背景、模糊/透明度、字号/行高 | 左栏「设置」/ `/api/prefs` |
 | MCP 协作 | AI 与人操作同一终端、共享输出 | `/mcp` |
 
 ## 环境要求
@@ -70,6 +71,9 @@ cd web && sh build.sh
 | `GET /api/system/stats?term_id=` | 系统信息：`term_id` 空=网关本机，非空=目标主机 |
 | `GET /api/files?term_id=&path=` | 列目标主机目录：`term_id` 必填，`path` 缺省为 `/` |
 | `GET /api/traces?term_id=&actor=&limit=` | 查轨迹 |
+| `GET/PUT /api/prefs` | 读取/保存外观偏好（后端 JSON 权威） |
+| `POST /api/upload/font` | 上传字体（woff2/woff/ttf/otf，≤8MB） |
+| `POST /api/upload/background` | 上传背景图（png/jpg/webp/gif，≤8MB） |
 | `POST /mcp` | MCP streamable-http 端点 |
 
 ```bash
