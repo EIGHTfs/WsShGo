@@ -2,6 +2,8 @@
 
 基于 SSH 的持久 Web 终端：浏览器断开后会话继续运行，重连回放输出，AI 与人可操作同一终端。
 
+当前版本 `v0.1.0`。
+
 ## 界面
 
 ![空状态](https://raw.githubusercontent.com/EIGHTfs/WsShGo/main/docs/screenshots/empty-state.png)
