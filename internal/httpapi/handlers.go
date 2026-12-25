@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"wsshgo/internal/files"
 	"wsshgo/internal/sshsvc"
 	"wsshgo/internal/systemstats"
 	"wsshgo/internal/trace"
@@ -25,6 +26,8 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleCreateTerminal(responseWriter, request)
 	case request.URL.Path == "/api/terms" && request.Method == http.MethodGet:
 		router.handleListTerminals(responseWriter, request)
+	case request.URL.Path == "/api/files" && request.Method == http.MethodGet:
+		router.handleListFiles(responseWriter, request)
 	case request.URL.Path == "/api/term/ws" && request.Method == http.MethodGet:
 		router.handleTerminalWebsocket(responseWriter, request)
 	case request.URL.Path == "/api/health":
@@ -231,22 +234,57 @@ func (router *Router) handleSystemStats(responseWriter http.ResponseWriter, requ
 	writeJSON(responseWriter, http.StatusOK, snapshot)
 }
 
-// collectRemoteStats 按 term_id 找到会话，构造 SSH 配置并采集目标机。
-func (router *Router) collectRemoteStats(termID string) (systemstats.Snapshot, error) {
+// findSessionSpec 按 term_id 找到会话并构造 SSH 配置；找不到返回错误。
+// 系统信息采集与文件浏览都从这里取凭据，避免两处各写一遍查找逻辑。
+func (router *Router) findSessionSpec(termID string) (sshsvc.SessionSpec, error) {
 	if router.store == nil {
-		return systemstats.Snapshot{}, fmt.Errorf("session store not configured")
+		return sshsvc.SessionSpec{}, fmt.Errorf("session store not configured")
 	}
 	for _, session := range router.store.List() {
 		if session.TermID != termID {
 			continue
 		}
-		spec := sshsvc.SessionSpec{
+		return sshsvc.SessionSpec{
 			Host: session.Host, Port: session.Port, Username: session.Username,
 			Password: session.Password, PrivateKeyPath: session.PrivateKeyPath, Term: session.Term,
-		}
-		return systemstats.CollectRemote(spec)
+		}, nil
 	}
-	return systemstats.Snapshot{}, fmt.Errorf("session %s not found", termID)
+	return sshsvc.SessionSpec{}, fmt.Errorf("session %s not found", termID)
+}
+
+// collectRemoteStats 按 term_id 找到会话并采集目标机系统信息。
+func (router *Router) collectRemoteStats(termID string) (systemstats.Snapshot, error) {
+	spec, err := router.findSessionSpec(termID)
+	if err != nil {
+		return systemstats.Snapshot{}, err
+	}
+	return systemstats.CollectRemote(spec)
+}
+
+// handleListFiles 列出目标主机上某个目录的内容（只读浏览）。
+// term_id 必填——文件管理只对已连接的主机有意义；path 缺省为根目录。
+func (router *Router) handleListFiles(responseWriter http.ResponseWriter, request *http.Request) {
+	token := tokenFromRequest(request)
+	if !router.authManager.Verify(token) {
+		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	termID := request.URL.Query().Get("term_id")
+	if termID == "" {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "term_id required"})
+		return
+	}
+	spec, err := router.findSessionSpec(termID)
+	if err != nil {
+		writeJSON(responseWriter, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	listing, err := files.List(spec, request.URL.Query().Get("path"))
+	if err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, listing)
 }
 
 func writeJSON(responseWriter http.ResponseWriter, statusCode int, payload interface{}) {

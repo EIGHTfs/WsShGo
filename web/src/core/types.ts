@@ -63,6 +63,25 @@ export interface SystemStats {
   load_average: number[];
 }
 
+// 一个目录项，对应 GET /api/files 的 entries 数组项。
+export interface FileEntry {
+  name: string;
+  // dir / file / link / other，由后端按权限串首字符判定。
+  type: string;
+  size_bytes: number;
+  mode: string;
+  owner: string;
+  modified: string;
+}
+
+// 一次列目录的结果，对应 GET /api/files。
+export interface DirectoryListing {
+  path: string;
+  // 上级目录路径；根目录的上级仍是根。
+  parent: string;
+  entries: FileEntry[];
+}
+
 // 一条 SSH 操作轨迹，对应 GET /api/traces。
 export interface TraceRecord {
   trace_id: string;

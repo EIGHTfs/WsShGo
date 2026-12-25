@@ -14,9 +14,10 @@
 |---|---|---|
 | 持久 SSH 会话 | 网关侧保活，断线不中断、重连回放 | 新增连接 / `wssh_create_session` |
 | Web 终端 | 多会话标签、xterm 着色、响应式布局 | 终端页 |
-| 目标主机监控 | 显示连接主机的 CPU/内存/磁盘/负载 | 右侧栏 `/api/system/stats?term_id=` |
-| 会话列表 | 服务端持久化，跨浏览器共享 | `/api/terms` |
-| SSH 轨迹 | 命令与输出落盘、脱敏、哈希链 | 轨迹页 / `wssh_read_trace` |
+| 目标主机监控 | 显示连接主机的 CPU/内存/逐块磁盘/负载 | 右侧栏 `/api/system/stats?term_id=` |
+| 会话列表 | 服务端持久化，跨浏览器共享 | 左栏 / `/api/terms` |
+| 文件管理 | 只读浏览目标主机目录（面包屑/返回上级） | 左栏 / `/api/files?term_id=&path=` |
+| SSH 轨迹 | 命令与输出落盘、脱敏、哈希链 | 左栏 / `wssh_read_trace` |
 | 危险命令拦截 | 按配置文件拦截命令并记轨迹 | `guard-rules.json` |
 | MCP 协作 | AI 与人操作同一终端、共享输出 | `/mcp` |
 
@@ -65,6 +66,7 @@ cd web && sh build.sh
 | `GET /api/terms` | 列已保存会话 |
 | `GET /api/term/ws?token=&term_id=` | 终端 WebSocket（回放+双向字节） |
 | `GET /api/system/stats?term_id=` | 系统信息：`term_id` 空=网关本机，非空=目标主机 |
+| `GET /api/files?term_id=&path=` | 列目标主机目录：`term_id` 必填，`path` 缺省为 `/` |
 | `GET /api/traces?term_id=&actor=&limit=` | 查轨迹 |
 | `POST /mcp` | MCP streamable-http 端点 |
 

@@ -4,6 +4,7 @@ import type {
   SystemStats,
   TraceRecord,
   StoredSession,
+  DirectoryListing,
 } from "./types";
 import { getToken } from "./auth";
 import { withVersion } from "./version";
@@ -90,6 +91,12 @@ async function getAuthenticated<T>(path: string): Promise<T> {
 export async function getTerminals(): Promise<StoredSession[]> {
   const result = await getAuthenticated<{ terms: StoredSession[] }>("/api/terms");
   return result.terms;
+}
+
+// 列目标主机目录：文件管理只用它浏览，路径与条目都由后端解析。
+export async function getFiles(termId: string, targetPath: string): Promise<DirectoryListing> {
+  const parameters = new URLSearchParams({ term_id: termId, path: targetPath });
+  return await getAuthenticated<DirectoryListing>(`/api/files?${parameters.toString()}`);
 }
 
 // 系统状态：不传 term_id 取网关本机（初始页），传了取目标主机（连接后）。

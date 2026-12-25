@@ -11,6 +11,7 @@ import { createTerminal, getTerminals, rotateToken, verifyToken } from "../core/
 import { clearToken, getToken, setToken } from "../core/auth";
 import type { SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
 import ConnectionDialog, { type ConnectionSubmitDetail } from "./ConnectionDialog";
+import FilePanel from "./FilePanel";
 import SystemPanel from "./SystemPanel";
 import TerminalView from "./TerminalView";
 import TracePanel from "./TracePanel";
@@ -18,6 +19,7 @@ import {
   ArrowRightIcon,
   CheckIcon,
   CloseIcon,
+  FolderIcon,
   HistoryIcon,
   KeyboardIcon,
   PlugIcon,
@@ -35,6 +37,21 @@ const DEFAULT_TERM = "xterm-256color";
 const EMPTY_PRIVATE_KEY_PATH = "";
 const NARROW_LAYOUT_BREAKPOINT = 900;
 const SESSIONS_REFRESH_MS = 2000;
+// 左栏三视图：会话树 / 轨迹 / 文件管理，共用同一块区域，终端始终不动。
+type LeftView = "sessions" | "traces" | "files";
+// 左栏宽度：默认 320px 够放文件名与轨迹两行卡片；可在 200–480px 间拖拽调整并记住。
+const LEFT_PANE_DEFAULT_WIDTH = 320;
+const LEFT_PANE_MIN_WIDTH = 200;
+const LEFT_PANE_MAX_WIDTH = 480;
+const LEFT_PANE_WIDTH_STORAGE_KEY = "wsshgo_left_pane_width";
+const ICON_RAIL_WIDTH = 52;
+// 窄屏没有图标条，用文字按钮切换左栏视图时的显示名。
+const LEFT_VIEW_LABELS: Record<LeftView, string> = {
+  sessions: "会话",
+  traces: "轨迹",
+  files: "文件",
+};
+const LEFT_VIEW_ORDER: LeftView[] = ["sessions", "traces", "files"];
 
 type LoginSubmitDetail = { token: string };
 type SessionEntry = StoredSession;
@@ -163,12 +180,16 @@ function LoginView({ loginRef, errorMessage, isNarrow }: { loginRef: RefObject<H
   );
 }
 
-// 最左图标导航条（参考 OpsKat 的窄侧栏）。
-function IconRail({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void; onOpenConnection: () => void }) {
+// 最左图标导航条（参考 OpsKat 的窄侧栏）：切换左栏视图 + 新建连接。
+function IconRail({ leftView, onChangeLeftView, onOpenConnection }: {
+  leftView: LeftView;
+  onChangeLeftView: (view: LeftView) => void;
+  onOpenConnection: () => void;
+}) {
   return (
     <nav
       style={{
-        width: 52,
+        width: ICON_RAIL_WIDTH,
         borderRight: "1px solid var(--wssh-line)",
         background: "var(--wssh-surface-2)",
         display: "grid",
@@ -181,11 +202,14 @@ function IconRail({ onOpenTraces, onOpenConnection }: { onOpenTraces: () => void
     >
       <BrandMark compact />
       <div style={{ display: "grid", gap: "var(--wssh-space-2)", alignContent: "start" }}>
-        <RailButton title="会话" active onClick={() => {}}>
+        <RailButton title="会话" active={leftView === "sessions"} onClick={() => onChangeLeftView("sessions")}>
           <TerminalIcon size={18} />
         </RailButton>
-        <RailButton title="轨迹" onClick={onOpenTraces}>
+        <RailButton title="轨迹" active={leftView === "traces"} onClick={() => onChangeLeftView("traces")}>
           <HistoryIcon size={18} />
+        </RailButton>
+        <RailButton title="文件管理" active={leftView === "files"} onClick={() => onChangeLeftView("files")}>
+          <FolderIcon size={18} />
         </RailButton>
         <RailButton title="新建连接" onClick={onOpenConnection}>
           <PlugIcon size={18} />
@@ -337,7 +361,7 @@ function SessionSidebar({ sessions, activeTermId, onSelect, compact = false }: {
   sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; compact?: boolean;
 }) {
   return (
-    <aside style={{ borderRight: compact ? "none" : "1px solid var(--wssh-line)", overflow: "auto", padding: "var(--wssh-space-2)", display: compact ? "flex" : "block", gap: compact ? "var(--wssh-space-2)" : undefined }}>
+    <aside style={{ height: "100%", overflow: "auto", padding: "var(--wssh-space-2)", display: compact ? "flex" : "block", gap: compact ? "var(--wssh-space-2)" : undefined }}>
       {!compact && (
         <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", padding: "var(--wssh-space-2)", display: "flex", alignItems: "center", gap: 6 }}>
           <SearchIcon size={13} /> 会话 ({sessions.length})
@@ -386,23 +410,125 @@ function TerminalTabs({ sessions, activeTermId, onSelect }: { sessions: SessionE
   );
 }
 
-function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow }: {
+// LeftPane 按 leftView 渲染左栏内容：三个视图共用同一块区域，终端始终不动。
+function LeftPane({ leftView, sessions, activeTermId, onSelect }: {
+  leftView: LeftView;
+  sessions: SessionEntry[];
+  activeTermId: string | null;
+  onSelect: (termId: string) => void;
+}) {
+  if (leftView === "traces") {
+    return <TracePanel termId={activeTermId} />;
+  }
+  if (leftView === "files") {
+    return <FilePanel termId={activeTermId} />;
+  }
+  return <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />;
+}
+
+// useLeftPaneWidth 管理左栏宽度：拖拽调整并记住到 localStorage，刷新后保持。
+function useLeftPaneWidth() {
+  const [width, setWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(LEFT_PANE_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= LEFT_PANE_MIN_WIDTH && saved <= LEFT_PANE_MAX_WIDTH) {
+        return saved;
+      }
+    } catch {
+      // 存储不可用（隐私模式等）时退回默认宽度。
+    }
+    return LEFT_PANE_DEFAULT_WIDTH;
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LEFT_PANE_WIDTH_STORAGE_KEY, String(width));
+    } catch {
+      // 同上，存不了不影响使用。
+    }
+  }, [width]);
+
+  const startResize = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      // 指针横坐标减去图标条宽度即左栏宽度，夹在允许范围内。
+      const next = Math.min(LEFT_PANE_MAX_WIDTH, Math.max(LEFT_PANE_MIN_WIDTH, moveEvent.clientX - ICON_RAIL_WIDTH));
+      setWidth(next);
+    };
+    const handleMouseUp = () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  }, []);
+
+  return { width, startResize };
+}
+
+// NarrowViewSwitch 是窄屏下的视图切换条：窄屏没有图标条，用文字按钮代替。
+function NarrowViewSwitch({ leftView, onChangeLeftView }: { leftView: LeftView; onChangeLeftView: (view: LeftView) => void }) {
+  return (
+    <div style={{ display: "flex", gap: "var(--wssh-space-2)", padding: "var(--wssh-space-2)", borderBottom: "1px solid var(--wssh-line)" }}>
+      {LEFT_VIEW_ORDER.map((view) => (
+        <button
+          key={view}
+          type="button"
+          onClick={() => onChangeLeftView(view)}
+          style={{
+            background: leftView === view ? "var(--wssh-accent-soft)" : "transparent",
+            color: leftView === view ? "var(--wssh-accent)" : "var(--wssh-muted)",
+            border: "1px solid var(--wssh-line)",
+            borderRadius: "var(--wssh-radius-sm)",
+            padding: "var(--wssh-space-1) var(--wssh-space-3)",
+            cursor: "pointer",
+            font: "inherit",
+            fontSize: "var(--wssh-text-sm)",
+          }}
+        >
+          {LEFT_VIEW_LABELS[view]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// WorkspaceView 是会话页主区：宽屏四栏（图标条/左栏/终端/主机信息），窄屏按视图切换。
+function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, onChangeLeftView, leftWidth, onStartResize, onOpenConnection }: {
   sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; isNarrow: boolean;
+  leftView: LeftView; onChangeLeftView: (view: LeftView) => void;
+  leftWidth: number; onStartResize: (event: React.MouseEvent) => void;
+  onOpenConnection: () => void;
 }) {
   if (isNarrow) {
     return (
-      <div style={{ display: "grid", gridTemplateRows: "auto 1fr", minHeight: 0 }}>
-        <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
-          <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
-        </div>
-        <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+      <div style={{ display: "grid", gridTemplateRows: "auto auto 1fr", minHeight: 0 }}>
+        <NarrowViewSwitch leftView={leftView} onChangeLeftView={onChangeLeftView} />
+        {leftView === "sessions" ? (
+          <>
+            <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
+              <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
+            </div>
+            <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+          </>
+        ) : (
+          <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+        )}
       </div>
     );
   }
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "48px 240px 1fr 260px", minHeight: 0 }}>
-      <IconRail onOpenTraces={() => {}} onOpenConnection={() => {}} />
-      <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+    <div style={{ display: "grid", gridTemplateColumns: `${ICON_RAIL_WIDTH}px ${leftWidth}px 1fr 260px`, minHeight: 0 }}>
+      <IconRail leftView={leftView} onChangeLeftView={onChangeLeftView} onOpenConnection={onOpenConnection} />
+      <div style={{ position: "relative", minWidth: 0, minHeight: 0, borderRight: "1px solid var(--wssh-line)" }}>
+        <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
+        {/* 拖拽手柄：压在左栏右边缘，命中区 5px 宽但视觉上不占位。 */}
+        <div
+          onMouseDown={onStartResize}
+          title="拖拽调整左栏宽度"
+          style={{ position: "absolute", top: 0, right: -2, width: 5, height: "100%", cursor: "col-resize" }}
+        />
+      </div>
       <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} />
       <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel termId={activeTermId ?? undefined} /></aside>
     </div>
@@ -414,10 +540,13 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionEntry[]>([]);
   const [activeTermId, setActiveTermId] = useState<string | null>(null);
   const [showConnectionDialog, setShowConnectionDialog] = useState(false);
+  const [leftView, setLeftView] = useState<LeftView>("sessions");
+  // 仅用于空状态（无会话、没有左栏）时全屏展示轨迹。
   const [showTraces, setShowTraces] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const loginRef = useRef<HTMLElement>(null);
   const isNarrow = useIsNarrow();
+  const { width: leftWidth, startResize } = useLeftPaneWidth();
 
   // 启动时校验已保存的令牌；轮换后旧令牌失效时自动回到登录页。
   useEffect(() => {
@@ -491,15 +620,39 @@ export default function App() {
   }, []);
 
   if (!isAuthenticated) return <LoginView loginRef={loginRef} errorMessage={errorMessage} isNarrow={isNarrow} />;
-  if (showTraces) return <TracePanel onClose={() => setShowTraces(false)} />;
+  // 空状态没有左栏，轨迹只能全屏展示；有点击会话时轨迹在左栏内切换。
+  if (showTraces) {
+    return (
+      <main style={{ display: "grid", gridTemplateRows: "auto 1fr", height: "100dvh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
+        <div style={{ display: "flex", alignItems: "center", padding: "var(--wssh-space-3)", borderBottom: "1px solid var(--wssh-line)" }}>
+          <strong style={{ fontSize: "var(--wssh-text-sm)" }}>SSH 轨迹（全部会话）</strong>
+          <button type="button" onClick={() => setShowTraces(false)} style={{ ...headerButtonStyle, marginLeft: "auto" }}>
+            关闭
+          </button>
+        </div>
+        <div style={{ minHeight: 0 }}>
+          <TracePanel termId={null} />
+        </div>
+      </main>
+    );
+  }
 
-  // 把顶栏的两个回调传给 IconRail（窄屏之外以顶栏为主入口）。
+  // 顶栏「轨迹」入口：有会话时切左栏视图，无会话时全屏展示。
+  const openTraces = () => {
+    if (sessions.length > 0) {
+      setLeftView("traces");
+    } else {
+      setShowTraces(true);
+    }
+  };
+
   return (
     <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
-      <TopBar onOpenTraces={() => setShowTraces(true)} onOpenConnection={() => setShowConnectionDialog(true)} />
+      <TopBar onOpenTraces={openTraces} onOpenConnection={() => setShowConnectionDialog(true)} />
       {sessions.length > 0 ? (
-        <WorkspaceWithRail sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
-          onOpenTraces={() => setShowTraces(true)} onOpenConnection={() => setShowConnectionDialog(true)} />
+        <WorkspaceView sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}
+          leftView={leftView} onChangeLeftView={setLeftView} leftWidth={leftWidth} onStartResize={startResize}
+          onOpenConnection={() => setShowConnectionDialog(true)} />
       ) : (
         <EmptyState onOpenConnection={() => setShowConnectionDialog(true)} onOpenTraces={() => setShowTraces(true)}
           onOpenSession={setActiveTermId} sessions={sessions} isNarrow={isNarrow} />
@@ -508,26 +661,6 @@ export default function App() {
       <ConnectionDialog open={showConnectionDialog} onClose={() => setShowConnectionDialog(false)}
         onSubmit={handleConnectionSubmit} errorMessage={errorMessage ?? ""} isNarrow={isNarrow} />
     </main>
-  );
-}
-
-// 包一层，把 IconRail 的回调传进去（避免改 WorkspaceView 太多签名）。
-function WorkspaceWithRail(props: {
-  sessions: SessionEntry[]; activeTermId: string | null; onSelect: (id: string) => void; isNarrow: boolean;
-  onOpenTraces: () => void; onOpenConnection: () => void;
-}) {
-  if (props.isNarrow) {
-    return <WorkspaceView sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} isNarrow />;
-  }
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "48px 1fr", minHeight: 0 }}>
-      <IconRail onOpenTraces={props.onOpenTraces} onOpenConnection={props.onOpenConnection} />
-      <div style={{ display: "grid", gridTemplateColumns: "240px 1fr 260px", minHeight: 0 }}>
-        <SessionSidebar sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
-        <TerminalTabs sessions={props.sessions} activeTermId={props.activeTermId} onSelect={props.onSelect} />
-        <aside style={{ borderLeft: "1px solid var(--wssh-line)", overflow: "auto" }}><SystemPanel termId={props.activeTermId ?? undefined} /></aside>
-      </div>
-    </div>
   );
 }
 
