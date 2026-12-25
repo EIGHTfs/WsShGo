@@ -21,8 +21,19 @@ const (
 	cpuSampleWindow  = "cpu"
 )
 
+// Disk 是一块挂载盘的容量信息。
+// 多盘 NAS（群晖每块盘一个 /volumeN）需要逐块展示，所以用数组而非单值。
+type Disk struct {
+	Device     string  `json:"device"`
+	MountPoint string  `json:"mount_point"`
+	Total      uint64  `json:"total_bytes"`
+	Used       uint64  `json:"used_bytes"`
+	Percent    float64 `json:"percent"`
+}
+
 // Snapshot 是一次采集的结果快照。
 // 百分比字段为 0–100 的整数，容量字段单位为字节。
+// Disk* 单盘字段保留给只关心"主盘"的场景；多盘明细在 Disks 数组里。
 type Snapshot struct {
 	CPUPercent    float64   `json:"cpu_percent"`
 	CPUCores      int       `json:"cpu_cores"`
@@ -33,6 +44,7 @@ type Snapshot struct {
 	DiskUsed      uint64    `json:"disk_used_bytes"`
 	DiskTotal     uint64    `json:"disk_total_bytes"`
 	DiskPath      string    `json:"disk_path"`
+	Disks         []Disk    `json:"disks"`
 	LoadAverage   []float64 `json:"load_average"`
 	// 网络累计字节差（目标机采集时填充；网关本机采集留 0，前端按 0 不显示）。
 	NetworkUpload   uint64 `json:"network_upload_bytes"`
@@ -72,6 +84,11 @@ func Collect(diskPath string) (Snapshot, error) {
 		snapshot.DiskPercent = diskPercent
 		snapshot.DiskUsed = diskUsed
 		snapshot.DiskTotal = diskTotal
+		// 本机只查这一个挂载点，同样填进 Disks，前端无需区分单盘/多盘两条渲染路径。
+		snapshot.Disks = []Disk{{
+			Device: diskPath, MountPoint: diskPath, Total: diskTotal, Used: diskUsed,
+			Percent: diskPercent,
+		}}
 	}
 	snapshot.LoadAverage = readLoadAverage()
 	return snapshot, nil

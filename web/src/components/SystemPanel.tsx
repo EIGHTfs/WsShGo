@@ -6,6 +6,9 @@ import { getSystemStats } from "../core/api";
 // 目标机采集要新建 SSH 连接，开销比读本机 /proc 大，所以用较长间隔。
 const STATS_REFRESH_MS = 5000;
 const BYTES_PER_GIGABYTE = 1024 * 1024 * 1024;
+// 磁盘列表区最大高度：约容纳 3 条盘（每条约 54px + 间距）。
+// 多盘 NAS 有十几块盘，不限高会把右侧栏撑到整页超高；超出部分在区域内滚动。
+const DISK_LIST_MAX_HEIGHT = "200px";
 
 // 把字节数格式化成 GB 文本，供内存/磁盘容量显示。
 function formatGigabytes(byteCount: number): string {
@@ -70,7 +73,8 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
     return <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>正在读取系统状态…</div>;
   }
 
-  const rows = [
+  // CPU/内存走通用指标条；磁盘在竖栏里是逐块列表，compact 仍用单块摘要。
+  const metricRows = [
     { label: "CPU", value: `${stats.cpu_percent.toFixed(0)}%`, sub: `${stats.cpu_cores} 核`, percent: stats.cpu_percent },
     {
       label: "内存",
@@ -78,13 +82,23 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
       sub: `${formatGigabytes(stats.memory_used_bytes)} / ${formatGigabytes(stats.memory_total_bytes)}`,
       percent: stats.memory_percent,
     },
-    {
-      label: "磁盘",
-      value: `${stats.disk_percent.toFixed(0)}%`,
-      sub: `${formatGigabytes(stats.disk_used_bytes)} / ${formatGigabytes(stats.disk_total_bytes)}`,
-      percent: stats.disk_percent,
-    },
   ];
+  const diskSummaryRow = {
+    label: "磁盘",
+    value: `${stats.disk_percent.toFixed(0)}%`,
+    sub: `${formatGigabytes(stats.disk_used_bytes)} / ${formatGigabytes(stats.disk_total_bytes)}`,
+    percent: stats.disk_percent,
+  };
+  // 后端按设备去重并按容量降序；旧数据没有 disks 时退回单块摘要。
+  const disks = stats.disks && stats.disks.length > 0
+    ? stats.disks
+    : [{
+        device: stats.disk_path,
+        mount_point: stats.disk_path,
+        total_bytes: stats.disk_total_bytes,
+        used_bytes: stats.disk_used_bytes,
+        percent: stats.disk_percent,
+      }];
 
   if (compact) {
     return (
@@ -100,7 +114,7 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
           width: "min(720px, 100%)",
         }}
       >
-        {rows.map((row) => (
+        {[...metricRows, diskSummaryRow].map((row) => (
           <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
               <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
@@ -122,7 +136,7 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
       <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
         {termId ? "目标主机" : "系统状态"}
       </div>
-      {rows.map((row) => (
+      {metricRows.map((row) => (
         <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
             <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
@@ -132,6 +146,40 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
           <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
         </div>
       ))}
+      <div style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+        <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
+          磁盘 ({disks.length})
+        </div>
+        {/* 固定高度滚动区：多盘 NAS 十几块盘不限高会把右侧栏撑到整页超高。 */}
+        <div
+          style={{
+            maxHeight: DISK_LIST_MAX_HEIGHT,
+            overflowY: "auto",
+            display: "grid",
+            gap: "var(--wssh-space-3)",
+            // 滚动条占位，避免内容贴边被裁。
+            paddingRight: "var(--wssh-space-1)",
+          }}
+        >
+          {disks.map((disk) => (
+            <div key={disk.device} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--wssh-space-2)", fontSize: "var(--wssh-text-sm)" }}>
+                <span
+                  title={disk.mount_point}
+                  style={{ color: "var(--wssh-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {disk.mount_point}
+                </span>
+                <span style={{ flex: "none" }}>{disk.percent.toFixed(0)}%</span>
+              </div>
+              <MeterBar percent={disk.percent} />
+              <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+                {formatGigabytes(disk.used_bytes)} / {formatGigabytes(disk.total_bytes)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
       <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
         负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
       </div>

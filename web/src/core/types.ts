@@ -38,7 +38,17 @@ export interface StoredSession {
   created_at: string;
 }
 
-// 网关本机系统状态，对应 GET /api/system/stats。
+// 一块挂载盘的容量信息，对应 GET /api/system/stats 的 disks 数组项。
+// 多盘 NAS（群晖每块盘一个 /volumeN）逐块展示，同设备多挂载点已由后端去重。
+export interface Disk {
+  device: string;
+  mount_point: string;
+  total_bytes: number;
+  used_bytes: number;
+  percent: number;
+}
+
+// 网关本机或目标主机的系统状态，对应 GET /api/system/stats。
 export interface SystemStats {
   cpu_percent: number;
   cpu_cores: number;
@@ -49,6 +59,7 @@ export interface SystemStats {
   disk_used_bytes: number;
   disk_total_bytes: number;
   disk_path: string;
+  disks: Disk[];
   load_average: number[];
 }
 

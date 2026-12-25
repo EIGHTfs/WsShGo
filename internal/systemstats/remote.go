@@ -5,6 +5,7 @@ package systemstats
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -72,9 +73,17 @@ func CollectRemote(spec sshsvc.SessionSpec) (Snapshot, error) {
 	net2, _ := runRemote(client, remoteCommandNet)
 	snapshot.NetworkUpload, snapshot.NetworkDownload = parseRemoteNetwork(net1, net2)
 
-	// 磁盘：df -B1。
+	// 磁盘：df -B1 逐块解析，多盘 NAS（群晖每块盘一个 /volumeN）逐块展示。
 	diskInfo, _ := runRemote(client, remoteCommandDisk)
-	snapshot.DiskPercent, snapshot.DiskUsed, snapshot.DiskTotal = parseRemoteDisk(diskInfo)
+	snapshot.Disks = parseRemoteDisks(diskInfo)
+	// 单盘字段填容量最大的一块，兼容只关心主盘的消费方；Disks 才是完整明细。
+	if len(snapshot.Disks) > 0 {
+		largestDisk := snapshot.Disks[0] // parseRemoteDisks 已按容量降序
+		snapshot.DiskPercent = largestDisk.Percent
+		snapshot.DiskUsed = largestDisk.Used
+		snapshot.DiskTotal = largestDisk.Total
+		snapshot.DiskPath = largestDisk.MountPoint
+	}
 
 	// 负载：/proc/loadavg（附加一次命令）。
 	if loadOutput, err := runRemote(client, "cat /proc/loadavg"); err == nil {
@@ -207,27 +216,45 @@ func parseNetDevTotals(content string) (uint64, uint64) {
 	return totalRX, totalTX
 }
 
-// parseRemoteDisk 从 df -B1 输出取所有 "/" 开头挂载点的总容量与使用率。
-func parseRemoteDisk(dfOutput string) (float64, uint64, uint64) {
-	var used, total uint64
-	var maxPercent float64
+// parseRemoteDisks 把 df -B1 输出解析为逐块磁盘列表，按容量降序。
+// 同一设备多个挂载点只保留挂载路径最短的那个——实测群晖会把同一块盘同时挂在
+// /volumeN 和 /volume1/@appdata/.../xxx，直接累加会把容量算成两倍、百分比与
+// 容量语义也对不上，所以必须按设备去重。
+func parseRemoteDisks(dfOutput string) []Disk {
+	diskByDevice := make(map[string]Disk)
 	for _, line := range strings.Split(dfOutput, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 || !strings.HasPrefix(fields[0], "/") {
 			continue
 		}
-		blockTotal, errT := strconv.ParseUint(fields[1], 10, 64)
-		blockUsed, errU := strconv.ParseUint(fields[2], 10, 64)
-		percent, errP := strconv.ParseFloat(strings.TrimSuffix(fields[4], "%"), 64)
-		if errT == nil && errU == nil {
-			total += blockTotal
-			used += blockUsed
+		blockTotal, errTotal := strconv.ParseUint(fields[1], 10, 64)
+		blockUsed, errUsed := strconv.ParseUint(fields[2], 10, 64)
+		if errTotal != nil || errUsed != nil {
+			continue
 		}
-		if errP == nil && percent > maxPercent {
-			maxPercent = percent
+		device := fields[0]
+		mountPoint := fields[5]
+		// 已有同设备记录且挂载路径更短（或相同）时保留旧的，丢弃当前的次级挂载点。
+		if existing, found := diskByDevice[device]; found && len(existing.MountPoint) <= len(mountPoint) {
+			continue
+		}
+		percent, errPercent := strconv.ParseFloat(strings.TrimSuffix(fields[4], "%"), 64)
+		if errPercent != nil {
+			percent = 0
+		}
+		diskByDevice[device] = Disk{
+			Device: device, MountPoint: mountPoint, Total: blockTotal, Used: blockUsed, Percent: percent,
 		}
 	}
-	return maxPercent, used, total
+	disks := make([]Disk, 0, len(diskByDevice))
+	for _, disk := range diskByDevice {
+		disks = append(disks, disk)
+	}
+	// 容量降序：大盘在前，滚动列表里先看到主要存储。
+	sort.Slice(disks, func(left int, right int) bool {
+		return disks[left].Total > disks[right].Total
+	})
+	return disks
 }
 
 // parseRemoteLoad 从 /proc/loadavg 取 1/5/15 分钟负载。
