@@ -88,76 +88,6 @@ function useIsNarrow(): boolean {
   return isNarrow;
 }
 
-// 背景动画样式：轻量 CSS 动画，不启 canvas 粒子，避免 NAS 上 CPU 过载。
-const BACKGROUND_STYLE_ELEMENT_ID = "wsshgo-background-animations";
-const BACKGROUND_ANIMATION_CSS = `
-@keyframes wsshgo-gradient-flow {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-@keyframes wsshgo-grid-drift {
-  0% { background-position: 0px 0px; }
-  100% { background-position: 40px 40px; }
-}
-`;
-
-// BackgroundLayer 是整页背景层：位于所有面板之下，xterm 背景透明后透出。
-// 模糊/透明度/暗色蒙版分别作用于背景层，保证终端文字始终可读。
-function BackgroundLayer({ preferences }: { preferences: Preferences }) {
-  useEffect(() => {
-    if (document.getElementById(BACKGROUND_STYLE_ELEMENT_ID)) {
-      return;
-    }
-    const styleElement = document.createElement("style");
-    styleElement.id = BACKGROUND_STYLE_ELEMENT_ID;
-    styleElement.textContent = BACKGROUND_ANIMATION_CSS;
-    document.head.appendChild(styleElement);
-  }, []);
-
-  const mode = preferences.background_mode;
-  let backgroundCSS: React.CSSProperties = { background: "var(--wssh-bg)" };
-  if (mode === "image" && preferences.background_image) {
-    backgroundCSS = {
-      backgroundImage: `url("${encodeURI(preferences.background_image)}")`,
-      backgroundSize: "cover",
-      backgroundPosition: "center",
-    };
-  } else if (mode === "animated-gradient") {
-    backgroundCSS = {
-      backgroundImage: "linear-gradient(120deg, #0b1220, #12355b, #1a6fb3, #0b1220)",
-      backgroundSize: "300% 300%",
-      animation: "wsshgo-gradient-flow 18s ease infinite",
-    };
-  } else if (mode === "animated-grid") {
-    backgroundCSS = {
-      backgroundColor: "var(--wssh-bg)",
-      backgroundImage: "linear-gradient(rgba(79,156,249,0.12) 1px, transparent 1px), linear-gradient(90deg, rgba(79,156,249,0.12) 1px, transparent 1px)",
-      backgroundSize: "40px 40px",
-      animation: "wsshgo-grid-drift 4s linear infinite",
-    };
-  }
-  return (
-    <div
-      aria-hidden="true"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 0,
-        pointerEvents: "none",
-        ...backgroundCSS,
-        filter: preferences.background_blur > 0 ? `blur(${preferences.background_blur}px)` : undefined,
-        opacity: preferences.background_opacity,
-      }}
-    >
-      {/* 暗色蒙版叠在背景上，图片/动画过亮时仍能看清终端文字。 */}
-      {preferences.background_overlay > 0 && (
-        <div style={{ position: "absolute", inset: 0, background: `rgba(11, 18, 32, ${preferences.background_overlay})` }} />
-      )}
-    </div>
-  );
-}
-
 // 品牌标记：SVG 终端图标 + 名称，替代原 $_ 文本。
 function BrandMark({ compact = false }: { compact?: boolean }) {
   return (
@@ -580,20 +510,26 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, o
   preferences: Preferences; onChangePreferences: (next: Preferences) => void;
 }) {
   if (isNarrow) {
+    // 窄屏终端始终占主视口；会话条在上方，轨迹/文件/设置以覆盖层叠在终端上，绝不并排挤宽。
     return (
-      <div style={{ display: "grid", gridTemplateRows: "auto auto 1fr", minHeight: 0 }}>
+      <div style={{ position: "relative", display: "grid", gridTemplateRows: "auto auto 1fr", minHeight: 0 }}>
         <NarrowViewSwitch leftView={leftView} onChangeLeftView={onChangeLeftView} />
-        {leftView === "sessions" ? (
-          <>
-            <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
-              <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
+        <div style={{ overflowX: "auto", borderBottom: "1px solid var(--wssh-line)", padding: "var(--wssh-space-2)" }}>
+          <SessionSidebar sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} compact />
+        </div>
+        <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} preferences={preferences} />
+        {leftView !== "sessions" ? (
+          <div style={{ position: "fixed", inset: 0, zIndex: 30, background: "var(--wssh-bg)", display: "grid", gridTemplateRows: "auto 1fr" }}>
+            <div style={{ display: "flex", alignItems: "center", padding: "var(--wssh-space-2) var(--wssh-space-3)", borderBottom: "1px solid var(--wssh-line)" }}>
+              <strong style={{ fontSize: "var(--wssh-text-sm)" }}>{LEFT_VIEW_LABELS[leftView]}</strong>
+              <button type="button" onClick={() => onChangeLeftView("sessions")} style={{ ...headerButtonStyle, marginLeft: "auto" }}>关闭</button>
             </div>
-            <TerminalTabs sessions={sessions} activeTermId={activeTermId} onSelect={onSelect} preferences={preferences} />
-          </>
-        ) : (
-          <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect}
-            preferences={preferences} onChangePreferences={onChangePreferences} />
-        )}
+            <div style={{ minHeight: 0 }}>
+              <LeftPane leftView={leftView} sessions={sessions} activeTermId={activeTermId} onSelect={onSelect}
+                preferences={preferences} onChangePreferences={onChangePreferences} />
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -757,8 +693,7 @@ export default function App() {
 
   return (
     <>
-      {preferences && <BackgroundLayer preferences={preferences} />}
-      <main style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: preferences ? "transparent" : "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
+      <main style={{ display: "grid", gridTemplateRows: "auto 1fr auto", height: "100dvh", background: "var(--wssh-bg)", color: "var(--wssh-fg)" }}>
         <TopBar onOpenTraces={openTraces} onOpenConnection={() => setShowConnectionDialog(true)} />
         {sessions.length > 0 ? (
           <WorkspaceView sessions={sessions} activeTermId={activeTermId} onSelect={setActiveTermId} isNarrow={isNarrow}

@@ -25,14 +25,74 @@ function readCssToken(name: string, fallback: string): string {
   return declaredValue || fallback;
 }
 
+// 背景动画样式：轻量 CSS 动画，只作用于终端区，不用 canvas 粒子。
+const BACKGROUND_ANIMATION_STYLE_ID = "wsshgo-terminal-bg-animations";
+const BACKGROUND_ANIMATION_CSS = `
+@keyframes wsshgo-gradient-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes wsshgo-grid-drift {
+  0% { background-position: 0px 0px; }
+  100% { background-position: 40px 40px; }
+}
+`;
+
 function readTerminalTheme() {
   return {
-    // 背景透明：让整页背景层（纯色/图片/CSS 动画）透出来，xterm 只画字与光标。
-    background: "transparent",
+    // 必须配合 allowTransparency:true，xterm 才会把 canvas 背景画成透明，
+    // 让终端容器内的背景层透出来；否则 xterm 仍会用不透明底色盖住背景。
+    background: "rgba(0, 0, 0, 0)",
     foreground: readCssToken("--wssh-fg", TOKEN_FALLBACK.fg),
     cursor: readCssToken("--wssh-accent", TOKEN_FALLBACK.accent),
     selectionBackground: readCssToken("--wssh-muted", TOKEN_FALLBACK.muted),
   };
+}
+
+// TerminalBackground 只铺在终端容器内部，模糊/透明度/暗色蒙版各自独立分层，
+// 不混进 xterm 画布，也不污染设置面板和右侧监控栏。
+function TerminalBackground({ preferences }: { preferences: Preferences }) {
+  const mode = preferences.background_mode;
+  let backgroundStyle: React.CSSProperties = { background: "var(--wssh-bg)" };
+  if (mode === "image" && preferences.background_image) {
+    backgroundStyle = {
+      backgroundImage: `url("${encodeURI(preferences.background_image)}")`,
+      backgroundSize: "cover",
+      backgroundPosition: "center",
+    };
+  } else if (mode === "animated-gradient") {
+    backgroundStyle = {
+      backgroundImage: "linear-gradient(120deg, #0b1220, #12355b, #1a6fb3, #0b1220)",
+      backgroundSize: "300% 300%",
+      animation: "wsshgo-gradient-flow 18s ease infinite",
+    };
+  } else if (mode === "animated-grid") {
+    backgroundStyle = {
+      backgroundColor: "var(--wssh-bg)",
+      backgroundImage: "linear-gradient(rgba(79,156,249,0.12) 1px, transparent 1px), linear-gradient(90deg, rgba(79,156,249,0.12) 1px, transparent 1px)",
+      backgroundSize: "40px 40px",
+      animation: "wsshgo-grid-drift 4s linear infinite",
+    };
+  }
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        ...backgroundStyle,
+        filter: preferences.background_blur > 0 ? `blur(${preferences.background_blur}px)` : undefined,
+        opacity: preferences.background_opacity,
+      }}
+    >
+      {/* 暗色蒙版独立一层，避免图片/动画过亮影响终端文字可读性。 */}
+      {preferences.background_overlay > 0 && (
+        <div style={{ position: "absolute", inset: 0, background: `rgba(11, 18, 32, ${preferences.background_overlay})` }} />
+      )}
+    </div>
+  );
 }
 
 export type TerminalViewProps = {
@@ -62,6 +122,8 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
       fontSize: preferences.font_size,
       lineHeight: preferences.line_height,
       cursorBlink: TERMINAL_CURSOR_BLINK,
+      // xterm 5.5 只有开启 allowTransparency 才会把 canvas 背景画成透明。
+      allowTransparency: true,
       theme: readTerminalTheme(),
     });
     terminalRef.current = terminal;
@@ -157,6 +219,17 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
     );
   }
 
+  // 动态背景的 CSS 动画只注入一次，作用于终端区内的背景层。
+  useEffect(() => {
+    if (document.getElementById(BACKGROUND_ANIMATION_STYLE_ID)) {
+      return;
+    }
+    const styleElement = document.createElement("style");
+    styleElement.id = BACKGROUND_ANIMATION_STYLE_ID;
+    styleElement.textContent = BACKGROUND_ANIMATION_CSS;
+    document.head.appendChild(styleElement);
+  }, []);
+
   // 设置面板调节字体/字号/行高时实时更新 xterm，无需重连会话；字体变宽后重算 fit。
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -175,12 +248,17 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
 
   return (
     <div
-      ref={containerRef}
       className="terminal-view"
-      // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
-      // 不裁剪会溢出容器、覆盖右侧系统面板。
-      // 终端容器透明：让整页背景层（纯色/图片/CSS 动画）透出，xterm 自身已设 transparent。
-      style={{ width: "100%", height: "100%", overflow: "hidden", background: "transparent" }}
-    />
+      style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "var(--wssh-bg)" }}
+    >
+      <TerminalBackground preferences={preferences} />
+      <div
+        ref={containerRef}
+        // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
+        // 不裁剪会溢出容器、覆盖右侧系统面板。
+        // 内层容器透明，让 TerminalBackground 透出；xterm canvas 已开 allowTransparency。
+        style={{ position: "absolute", inset: 0, overflow: "hidden", background: "transparent" }}
+      />
+    </div>
   );
 }
