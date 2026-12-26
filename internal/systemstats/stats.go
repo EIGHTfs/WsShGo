@@ -198,14 +198,14 @@ func readDiskUsage(path string) (float64, uint64, uint64, error) {
 	if err := syscall.Statfs(path, &stat); err != nil {
 		return 0, 0, 0, err
 	}
-	// 保留 5% 给 root，避免把 df 显示已满的盘算成还有空间。
 	total := stat.Blocks * uint64(stat.Bsize)
-	free := stat.Bavail * uint64(stat.Bsize)
 	used := total - stat.Bfree*uint64(stat.Bsize)
-	available := total - free
+	// 百分比必须与展示的 used/total 同口径：曾用 used/(total-Bavail) 作分母
+	// （扣掉 root 保留 5%），分子却含 root 保留空间，导致百分比系统性虚高甚至超过 100%，
+	// 与同屏显示的 "27.9 GB / 30.7 GB" 自相矛盾。
 	percent := float64(0)
-	if available > 0 {
-		percent = float64(used) / float64(available) * percentScale
+	if total > 0 {
+		percent = float64(used) / float64(total) * percentScale
 	}
 	return percent, used, total, nil
 }

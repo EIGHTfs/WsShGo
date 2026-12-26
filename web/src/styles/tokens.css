@@ -31,6 +31,8 @@ body {
   --wssh-surface-2: #0e1626;
   --wssh-line: #22304a;
   --wssh-line-subtle: #2b3b58;
+  /* 正常占用率的中性进度条：不抢信号色的注意力。 */
+  --wssh-bar-normal: #4a6285;
 
   /* 来自 8087：终端蓝强调，核验对比度 5.29:1 */
   --wssh-accent: #1a6fb3;
@@ -74,6 +76,25 @@ body {
   --wssh-dur-switch: 200ms;
 
   color-scheme: dark;
+  /* 动态数字等宽：CPU/内存/磁盘/负载刷新时小数点竖直对齐、不横向抖动。 */
+  font-variant-numeric: tabular-nums;
+}
+
+/* 键盘聚焦必须可见：高频终端工具不能让 Tab 焦点消失在深色背景里。 */
+:focus-visible {
+  outline: var(--wssh-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 尊重系统减弱动效偏好：只保留透明度变化，去掉位移与流光。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* 浅色主题：与 wsctl 同款切换方式 */
@@ -83,6 +104,7 @@ body {
   --wssh-surface-2: #f7f9fc;
   --wssh-line: #cfd8e6;
   --wssh-line-subtle: #dde4ee;
+  --wssh-bar-normal: #8a9bb4;
   --wssh-fg: #152033;
   --wssh-muted: #5e6f88;
   --wssh-accent: #2f6fd0;

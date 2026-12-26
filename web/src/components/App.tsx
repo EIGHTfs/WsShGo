@@ -43,6 +43,29 @@ const SESSIONS_REFRESH_MS = 2000;
 type LeftView = "sessions" | "traces" | "files" | "settings";
 // 左栏宽度：默认 320px 够放文件名与轨迹两行卡片；可在 200–480px 间拖拽调整并记住。
 const LEFT_PANE_DEFAULT_WIDTH = 320;
+const MILLISECONDS_PER_MINUTE = 60 * 1000;
+const MILLISECONDS_PER_HOUR = 60 * MILLISECONDS_PER_MINUTE;
+
+// 用后端 created_at 计算会话已保活时长，作为产品签名的真实数据来源。
+function formatUptime(createdAt: string | undefined): string {
+  if (!createdAt) {
+    return "刚刚";
+  }
+  const elapsed = Date.now() - Date.parse(createdAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) {
+    return "刚刚";
+  }
+  const totalMinutes = Math.floor(elapsed / MILLISECONDS_PER_MINUTE);
+  if (totalMinutes < 1) {
+    return "不到 1 分钟";
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return `${hours} 小时 ${minutes} 分`;
+  }
+  return `${totalMinutes} 分`;
+}
 const LEFT_PANE_MIN_WIDTH = 200;
 const LEFT_PANE_MAX_WIDTH = 480;
 const LEFT_PANE_WIDTH_STORAGE_KEY = "wsshgo_left_pane_width";
@@ -307,7 +330,7 @@ function EmptyState({ onOpenConnection, onOpenTraces, onOpenSession, sessions, i
   sessions: SessionEntry[]; isNarrow: boolean;
 }) {
   return (
-    <div style={{ display: "grid", placeItems: "center", minHeight: 0, overflow: "auto", padding: "var(--wssh-space-4)", background: "radial-gradient(1000px 500px at 50% 0%, color-mix(in oklch, var(--wssh-accent) 8%, transparent), transparent 60%), var(--wssh-bg)" }}>
+    <div style={{ display: "grid", placeItems: "center", minHeight: 0, overflow: "auto", padding: "var(--wssh-space-4)", background: "var(--wssh-bg)" }}>
       <div style={{ display: "grid", gap: "var(--wssh-space-4)", justifyItems: "center", width: "min(760px, 100%)" }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "var(--wssh-space-3)", fontSize: "var(--wssh-text-xl)", fontWeight: 600 }}>
@@ -315,26 +338,38 @@ function EmptyState({ onOpenConnection, onOpenTraces, onOpenSession, sessions, i
           </div>
           <p style={{ color: "var(--wssh-muted)", margin: "var(--wssh-space-3) 0 0" }}>持久 Web 终端 · 关掉浏览器，任务照常运行</p>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: isNarrow ? "1fr" : "1fr 1fr", gap: "var(--wssh-space-4)", width: "100%" }}>
-          <button type="button" onClick={onOpenConnection} style={guideCardStyle}>
-            <PlugIcon size={22} style={{ color: "var(--wssh-accent)" }} />
-            <div style={{ fontSize: "var(--wssh-text-lg)" }}>新建 SSH 连接</div>
-            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>连接远程主机开始工作</div>
-            <div style={{ color: "var(--wssh-accent)", marginTop: "var(--wssh-space-3)", display: "inline-flex", alignItems: "center", gap: 5 }}>新建连接 <ArrowRightIcon size={14} /></div>
-          </button>
-          <button type="button" onClick={onOpenTraces} style={guideCardStyle}>
-            <HistoryIcon size={22} style={{ color: "var(--wssh-accent)" }} />
-            <div style={{ fontSize: "var(--wssh-text-lg)" }}>查看操作轨迹</div>
-            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)" }}>回溯 AI 与人发过的命令</div>
-            <div style={{ color: "var(--wssh-accent)", marginTop: "var(--wssh-space-3)", display: "inline-flex", alignItems: "center", gap: 5 }}>查看轨迹 <ArrowRightIcon size={14} /></div>
-          </button>
-        </div>
-        <div style={{ width: "100%", border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius)", background: "var(--wssh-surface)", padding: "var(--wssh-space-4)", display: "grid", gap: "var(--wssh-space-2)" }}>
-          <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.06em", display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <ServerIcon size={15} /> 已保存连接 ({sessions.length})
+        {/* 唯一实心主动作：其余入口降级，避免等权卡片抢注意力。 */}
+        <button type="button" onClick={onOpenConnection} style={{
+          display: "inline-flex", alignItems: "center", gap: "var(--wssh-space-3)",
+          background: "var(--wssh-accent)", color: "var(--wssh-accent-ink)",
+          border: 0, borderRadius: "var(--wssh-radius)",
+          padding: "var(--wssh-space-3) var(--wssh-space-5)",
+          fontSize: "var(--wssh-text-md)", fontWeight: 600, cursor: "pointer",
+        }}>
+          <PlugIcon size={18} /> 新建 SSH 连接
+        </button>
+        <button type="button" onClick={onOpenTraces} style={{
+          background: "none", border: 0, color: "var(--wssh-muted)",
+          display: "inline-flex", alignItems: "center", gap: 6,
+          fontSize: "var(--wssh-text-sm)", cursor: "pointer", padding: 4,
+        }}>
+          <HistoryIcon size={14} /> 查看操作轨迹 <ArrowRightIcon size={12} />
+        </button>
+        <div style={{ width: "100%", background: "var(--wssh-surface-2)", borderRadius: "var(--wssh-radius)", padding: "var(--wssh-space-4)", display: "grid", gap: "var(--wssh-space-2)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--wssh-space-3)", flexWrap: "wrap" }}>
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.06em", display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ServerIcon size={15} /> 已保存连接 ({sessions.length})
+            </div>
+            {/* 产品签名：用后端的真实创建时间表达「保活」这一核心能力。 */}
+            {sessions.length > 0 && (
+              <span style={{ color: "var(--wssh-success)", fontSize: "var(--wssh-text-xs)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--wssh-success)" }} />
+                网关侧已持续保活 {formatUptime(sessions[0].created_at)}
+              </span>
+            )}
           </div>
           {sessions.length === 0 ? (
-            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", padding: "var(--wssh-space-2)" }}>还没有保存的连接，点「新建 SSH 连接」添加</div>
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", padding: "var(--wssh-space-2)" }}>暂无连接</div>
           ) : (
             sessions.map((session) => (
               <div key={session.term_id} style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-3)", padding: "var(--wssh-space-2) var(--wssh-space-3)", background: "var(--wssh-surface-2)", borderRadius: "var(--wssh-radius-sm)" }}>
@@ -349,11 +384,6 @@ function EmptyState({ onOpenConnection, onOpenTraces, onOpenSession, sessions, i
           )}
         </div>
         <SystemPanel compact isNarrow={isNarrow} />
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "var(--wssh-space-5)", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> 网关侧会话保活</span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> 断线重连回放</span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><CheckIcon size={13} /> MCP 可编程协作</span>
-        </div>
       </div>
     </div>
   );
@@ -393,6 +423,7 @@ function SessionSidebar({ sessions, activeTermId, onSelect, compact = false }: {
 }
 
 function TerminalTabs({ sessions, activeTermId, onSelect, preferences }: { sessions: SessionEntry[]; activeTermId: string | null; onSelect: (termId: string) => void; preferences: Preferences }) {
+  const activeSession = sessions.find((item) => item.term_id === activeTermId) ?? null;
   return (
     <section style={{ display: "grid", gridTemplateRows: "auto 1fr", minWidth: 0, minHeight: 0 }}>
       <div style={{ display: "flex", gap: 2, borderBottom: "1px solid var(--wssh-line)", overflow: "auto", background: "var(--wssh-surface-2)" }}>
@@ -404,9 +435,20 @@ function TerminalTabs({ sessions, activeTermId, onSelect, preferences }: { sessi
             color: activeTermId === session.term_id ? "var(--wssh-fg)" : "var(--wssh-muted)",
             padding: "var(--wssh-space-2) var(--wssh-space-4)", cursor: "pointer", whiteSpace: "nowrap", fontSize: "var(--wssh-text-sm)",
           }}>
-            <TerminalIcon size={14} /> {session.host} · {session.term_id.slice(0, 8)}
+            <TerminalIcon size={14} /> {session.username}@{session.host} · {session.term_id.slice(0, 8)}
           </button>
         ))}
+        {/* 产品签名常驻工作台：把「浏览器断开任务照常运行」从底栏小字提到主视口。 */}
+        {activeSession && (
+          <div style={{
+            marginLeft: "auto", alignSelf: "center", paddingRight: "var(--wssh-space-4)",
+            display: "inline-flex", alignItems: "center", gap: 6, flex: "none",
+            color: "var(--wssh-success)", fontSize: "var(--wssh-text-xs)",
+          }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--wssh-success)" }} />
+            保活中 {formatUptime(activeSession.created_at)}
+          </div>
+        )}
       </div>
       <div style={{ minHeight: 0 }}><TerminalView termId={activeTermId} preferences={preferences} /></div>
     </section>
@@ -717,12 +759,6 @@ const headerButtonStyle: React.CSSProperties = {
   background: "transparent", color: "var(--wssh-muted)",
   border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)",
   padding: "var(--wssh-space-1) var(--wssh-space-3)", cursor: "pointer", fontSize: "var(--wssh-text-sm)",
-};
-
-const guideCardStyle: React.CSSProperties = {
-  display: "grid", gap: "var(--wssh-space-2)", justifyItems: "start", textAlign: "left",
-  background: "var(--wssh-surface)", border: "1px solid var(--wssh-line)",
-  borderRadius: "var(--wssh-radius)", padding: "var(--wssh-space-4)", cursor: "pointer", color: "var(--wssh-fg)",
 };
 
 const openButtonStyle: React.CSSProperties = {

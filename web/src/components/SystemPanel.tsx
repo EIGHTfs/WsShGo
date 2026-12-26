@@ -15,13 +15,21 @@ function formatGigabytes(byteCount: number): string {
   return `${(byteCount / BYTES_PER_GIGABYTE).toFixed(1)} GB`;
 }
 
-// 进度条：PVE 风格细条，颜色按占用率分级（绿/黄/红）。
+// 信号色阈值：85:10:5 里 ≤5% 只给真正异常和峰值，健康状态退回安静中性色。
+const CRITICAL_PERCENT = 95;
+const WARNING_PERCENT = 80;
+
+// 进度条：按占用率分级，只有 ≥80% 才用信号色，其余保持中性。
 function MeterBar({ percent }: { percent: number }) {
-  const level = percent >= 85 ? "var(--wssh-danger)" : percent >= 65 ? "var(--wssh-warning)" : "var(--wssh-accent)";
+  const level = percent >= CRITICAL_PERCENT
+    ? "var(--wssh-danger)"
+    : percent >= WARNING_PERCENT
+      ? "var(--wssh-warning)"
+      : "var(--wssh-bar-normal)";
   return (
     <div
       style={{
-        height: "6px",
+        height: "4px",
         borderRadius: "var(--wssh-radius-sm)",
         background: "var(--wssh-surface-2)",
         overflow: "hidden",
@@ -89,8 +97,8 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
     sub: `${formatGigabytes(stats.disk_used_bytes)} / ${formatGigabytes(stats.disk_total_bytes)}`,
     percent: stats.disk_percent,
   };
-  // 后端按设备去重并按容量降序；旧数据没有 disks 时退回单块摘要。
-  const disks = stats.disks && stats.disks.length > 0
+  // 后端按设备去重并按容量降序；展示时按占用率降序，让最满的盘第一时间浮出。
+  const disks = [...(stats.disks && stats.disks.length > 0
     ? stats.disks
     : [{
         device: stats.disk_path,
@@ -98,7 +106,7 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
         total_bytes: stats.disk_total_bytes,
         used_bytes: stats.disk_used_bytes,
         percent: stats.disk_percent,
-      }];
+      }])].sort((first, second) => second.percent - first.percent);
 
   if (compact) {
     return (
@@ -107,9 +115,8 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
           display: "grid",
           gridTemplateColumns: isNarrow ? "1fr" : "repeat(3, 1fr)",
           gap: "var(--wssh-space-4)",
-          border: "1px solid var(--wssh-line)",
+          background: "var(--wssh-surface-2)",
           borderRadius: "var(--wssh-radius)",
-          background: "var(--wssh-surface)",
           padding: "var(--wssh-space-4)",
           width: "min(720px, 100%)",
         }}
@@ -134,7 +141,7 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
   return (
     <div style={{ display: "grid", gap: "var(--wssh-space-4)", padding: "var(--wssh-space-4)" }}>
       <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
-        {termId ? "目标主机" : "系统状态"}
+        {termId ? "目标主机" : "网关主机"}
       </div>
       {metricRows.map((row) => (
         <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
@@ -170,11 +177,27 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
                 >
                   {disk.mount_point}
                 </span>
-                <span style={{ flex: "none" }}>{disk.percent.toFixed(0)}%</span>
+                <span
+                  style={{
+                    flex: "none",
+                    textAlign: "right",
+                    color: disk.percent >= CRITICAL_PERCENT
+                      ? "var(--wssh-danger)"
+                      : disk.percent >= WARNING_PERCENT
+                        ? "var(--wssh-warning)"
+                        : "var(--wssh-fg)",
+                    fontWeight: disk.percent >= WARNING_PERCENT ? 600 : 400,
+                  }}
+                >
+                  {disk.percent.toFixed(0)}%
+                </span>
               </div>
               <MeterBar percent={disk.percent} />
-              <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+              <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", textAlign: "right" }}>
                 {formatGigabytes(disk.used_bytes)} / {formatGigabytes(disk.total_bytes)}
+                {disk.percent >= WARNING_PERCENT && disk.total_bytes >= disk.used_bytes
+                  ? ` · 余 ${Math.round((disk.total_bytes - disk.used_bytes) / BYTES_PER_GIGABYTE)} GB`
+                  : ""}
               </div>
             </div>
           ))}
