@@ -58,6 +58,10 @@ resolve_npm() {
 # 改用挂载点是否带 noexec 判断（同时要求目录可写）。
 resolve_build_dir() {
   local candidate mount_line
+  # DSH 升级会更换 HOME 路径，旧构建目录随之消失；按需重建，避免启动卡在手工配置。
+  if [ -z "${WSSHGO_BUILD_DIR:-}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then
+    mkdir -p "$HOME/wsshgo-web-build" 2>/dev/null || true
+  fi
   for candidate in "${WSSHGO_BUILD_DIR:-}" "$HOME/wsshgo-web-build" "$ROOT/web"; do
     [ -n "$candidate" ] && [ -d "$candidate" ] && [ -w "$candidate" ] || continue
     mount_line="$(mount | grep -F " on $(df -P "$candidate" 2>/dev/null | tail -1 | awk '{print $6}') " | head -1)"
