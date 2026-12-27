@@ -91,14 +91,8 @@ jobs:
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}
-
-      - name: Publish binary release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          files: wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
 
   spk:
     needs: [prepare, build]
@@ -122,7 +116,7 @@ jobs:
       - name: Download binary artifact
         uses: actions/download-artifact@v4
         with:
-          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
           path: .spk-input
 
       - name: Build SPK
@@ -134,8 +128,49 @@ jobs:
           chmod +x "$WSSHGO_BIN"
           bash tools/build-spk.sh --bin "$WSSHGO_BIN" --arch "$WSSHGO_SPK_ARCH" --version "$WSSHGO_SPK_VERSION" --out "WsShGo-${WSSHGO_SPK_ARCH}-${WSSHGO_SPK_VERSION}.spk"
 
-      - name: Publish SPK release
+      - name: Upload SPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-spk-${{ matrix.spk_arch }}
+          path: WsShGo-${{ matrix.spk_arch }}-${{ needs.prepare.outputs.spk_version }}.spk
+
+  publish:
+    needs: [prepare, build, spk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Extract release notes for tag
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 - "$TAG" <<'PY'
+          import sys
+          tag = sys.argv[1]
+          lines = open("RELEASE_NOTES.md", encoding="utf-8").read().splitlines()
+          heading = "## " + tag
+          start = next((i for i, line in enumerate(lines) if line.strip() == heading), None)
+          if start is None:
+              raise SystemExit("RELEASE_NOTES.md 缺少章节: " + heading)
+          end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+          body = "\n".join(lines[start + 1:end]).strip()
+          open("release-body.md", "w", encoding="utf-8").write(body + "\n")
+          print("release body:", len(body), "chars")
+          PY
+
+      - name: Publish single release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          files: WsShGo-${{ matrix.spk_arch }}-${{ needs.prepare.outputs.spk_version }}.spk
+          body_path: release-body.md
+          files: release-assets/*
