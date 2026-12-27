@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon, type FitAddon as FitAddonType } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { getToken } from "../core/auth";
@@ -39,15 +39,29 @@ const BACKGROUND_ANIMATION_CSS = `
 }
 `;
 
-function readTerminalTheme() {
-  return {
-    // 必须配合 allowTransparency:true，xterm 才会把 canvas 背景画成透明，
+// ANSI 16 色键名：仅在「覆盖 ANSI 彩色」开启时统一成文字颜色，默认不动，保留 ls/vim 的语义配色。
+const ANSI_THEME_KEYS = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow",
+  "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+] as const;
+
+function buildTerminalTheme(preferences: Preferences): ITheme {
+  const foreground = preferences.text_color || readCssToken("--wssh-fg", TOKEN_FALLBACK.fg);
+  const theme: ITheme = {
+    // 必须配合 allowTransparency:true，xterm 才会把背景画成透明，
     // 让终端容器内的背景层透出来；否则 xterm 仍会用不透明底色盖住背景。
     background: "rgba(0, 0, 0, 0)",
-    foreground: readCssToken("--wssh-fg", TOKEN_FALLBACK.fg),
+    foreground,
     cursor: readCssToken("--wssh-accent", TOKEN_FALLBACK.accent),
     selectionBackground: readCssToken("--wssh-muted", TOKEN_FALLBACK.muted),
   };
+  if (preferences.text_color && preferences.text_color_override_ansi) {
+    for (const key of ANSI_THEME_KEYS) {
+      theme[key] = foreground;
+    }
+  }
+  return theme;
 }
 
 // TerminalBackground 只铺在终端容器内部，模糊/透明度/暗色蒙版各自独立分层，
@@ -124,7 +138,7 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
       cursorBlink: TERMINAL_CURSOR_BLINK,
       // xterm 5.5 只有开启 allowTransparency 才会把 canvas 背景画成透明。
       allowTransparency: true,
-      theme: readTerminalTheme(),
+      theme: buildTerminalTheme(preferences),
     });
     terminalRef.current = terminal;
     const fitAddon = new FitAddon();
@@ -245,6 +259,15 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
       // 容器尺寸为 0 时忽略。
     }
   }, [preferences.font_family, preferences.font_size, preferences.line_height]);
+
+  // 文字颜色与「覆盖 ANSI 彩色」变化时直接改 xterm 主题，重绘已打开的终端实例。
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal) {
+      return;
+    }
+    terminal.options.theme = buildTerminalTheme(preferences);
+  }, [preferences.text_color, preferences.text_color_override_ansi]);
 
   return (
     <div

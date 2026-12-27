@@ -99,11 +99,6 @@ build_cmd() {
   build_dir="$(resolve_build_dir)" || { err "找不到可执行构建目录：设置 WSSHGO_BUILD_DIR 指向本地可写可执行盘"; return 127; }
   log "构建工具: go=$go_bin node=$node_bin npm=$npm_bin build_dir=$build_dir"
 
-  mkdir -p "$BIN_DIR"
-  (cd "$ROOT" && GOCACHE="$HOME/.cache/go-build-webssh" GOPATH="$HOME/go-webssh-gopath" \
-    GOPROXY="https://goproxy.cn,direct" GOSUMDB="sum.golang.google.cn" \
-    "$go_bin" build -buildvcs=false -o "$BIN_DIR/wsshgo" ./cmd/wsshgo) || return 1
-
   # 同步源码到可执行构建目录，用项目自带 build.sh 生成带 hash 版本号的产物。
   if [ "$build_dir" != "$ROOT/web" ]; then
     mkdir -p "$build_dir"
@@ -117,6 +112,13 @@ build_cmd() {
   # dist 目录在 git 里只跟踪 .gitkeep 占位；vite build 会清空产物目录把占位也删掉，
   # 这里重建它，避免每次构建后 git 都显示 dist/.gitkeep 被删除。
   : > "$WEB_DIST/.gitkeep"
+
+  # 前端产物要先落到 web/dist，go build 才会把它嵌进二进制；
+  # 顺序反了会拿到上一版前端（embed 在编译期读取 dist 快照）。
+  mkdir -p "$BIN_DIR"
+  (cd "$ROOT" && GOCACHE="$HOME/.cache/go-build-webssh" GOPATH="$HOME/go-webssh-gopath" \
+    GOPROXY="https://goproxy.cn,direct" GOSUMDB="sum.golang.google.cn" \
+    "$go_bin" build -buildvcs=false -o "$BIN_DIR/wsshgo" ./cmd/wsshgo) || return 1
   log "构建完成: $(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$WEB_DIST/index.html" | head -1)"
 }
 

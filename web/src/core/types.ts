@@ -97,6 +97,16 @@ export interface Preferences {
   background_opacity: number;
   // 暗色蒙版 0–0.8，保证背景图上文字可读
   background_overlay: number;
+  // 终端文字颜色（#rrggbb）；空串表示沿用主题默认前景色
+  text_color: string;
+  // 开启后把 ANSI 16 色也统一成 text_color；默认关闭保留 ls/vim 语义配色
+  text_color_override_ansi: boolean;
+  // 终端文字描边开关（DOM 渲染器下由文本层 text-shadow 实现）
+  text_stroke_enabled: boolean;
+  // 描边颜色（#rrggbb）
+  text_stroke_color: string;
+  // 描边粗细（px，0–2）；0 表示无描边
+  text_stroke_width: number;
 }
 
 // 上传响应，对应 POST /api/upload/font 与 /api/upload/background。

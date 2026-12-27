@@ -114,3 +114,10 @@ body {
   --wssh-highlight: #2f6fd0;
   color-scheme: light;
 }
+
+/* 终端文字描边：xterm 5.5 默认是 DOM 渲染器，文字落在 .xterm-rows 的文本节点上，
+   直接给该层设 text-shadow（由外观偏好的 --wssh-term-text-shadow 计算多方向阴影）即可。
+   不要给 .xterm 容器整体加 filter——会把光标、选区、滚动条一起描边。 */
+.terminal-view .xterm-rows {
+  text-shadow: var(--wssh-term-text-shadow, none);
+}

@@ -65,6 +65,26 @@ export function applyCustomFontFace(fileName: string): void {
   styleElement.textContent = `@font-face { font-family: "${familyName}"; src: url("/assets/fonts/${encodeURIComponent(fileName)}") format("${format}"); font-display: swap; }`;
 }
 
+// 终端文字描边用的方向表：8 个方向铺出均匀的环绕描边。
+const TEXT_STROKE_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.707, 0.707], [0.707, -0.707], [-0.707, 0.707], [-0.707, -0.707],
+];
+
+// buildTerminalTextShadow 按偏好算出给 text-shadow 用的多方向阴影串。
+// xterm 5.5 默认是 DOM 渲染器，文字是真实 DOM 文本，所以用 text-shadow 而不是
+// canvas filter（我们没加载 addon-canvas/addon-webgl，不存在文本 canvas 层）。
+export function buildTerminalTextShadow(preferences: Preferences): string {
+  if (!preferences.text_stroke_enabled || preferences.text_stroke_width <= 0) {
+    return "none";
+  }
+  const color = preferences.text_stroke_color || "#000000";
+  const width = preferences.text_stroke_width;
+  return TEXT_STROKE_DIRECTIONS.map(
+    ([x, y]) => `${(x * width).toFixed(2)}px ${(y * width).toFixed(2)}px 0 ${color}`,
+  ).join(", ");
+}
+
 // applyPreferencesToRoot 把偏好映射到 CSS 变量与自定义字体，供整页背景层消费。
 export function applyPreferencesToRoot(preferences: Preferences): void {
   const root = document.documentElement;
@@ -74,6 +94,8 @@ export function applyPreferencesToRoot(preferences: Preferences): void {
   root.style.setProperty("--wssh-bg-blur", `${preferences.background_blur}px`);
   root.style.setProperty("--wssh-bg-opacity", String(preferences.background_opacity));
   root.style.setProperty("--wssh-bg-overlay", String(preferences.background_overlay));
+  // 终端文字描边：写入 CSS 变量，.terminal-view .xterm-rows 的 text-shadow 消费它。
+  root.style.setProperty("--wssh-term-text-shadow", buildTerminalTextShadow(preferences));
   if (preferences.font_family.startsWith(CUSTOM_FONT_PREFIX)) {
     applyCustomFontFace(preferences.font_family.slice(CUSTOM_FONT_PREFIX.length));
   }

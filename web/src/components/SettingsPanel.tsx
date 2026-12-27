@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { savePreferences, uploadAsset } from "../core/api";
 import type { Preferences } from "../core/types";
-import { BUILTIN_FONTS, CUSTOM_FONT_PREFIX, resolveFontFamily } from "../core/appearance";
+import { BUILTIN_FONTS, CUSTOM_FONT_PREFIX, buildTerminalTextShadow, resolveFontFamily } from "../core/appearance";
 import { RefreshIcon, UploadIcon } from "./Icons";
 
 // 滑块范围与后端 prefs.Store 的校验范围保持一致。
@@ -19,6 +19,12 @@ const OVERLAY_MIN = 0;
 const OVERLAY_MAX = 0.8;
 const OVERLAY_STEP = 0.05;
 const SAVE_DEBOUNCE_MS = 300;
+// 终端文字描边粗细范围（与后端 prefs 校验一致）。
+const STROKE_WIDTH_MIN = 0;
+const STROKE_WIDTH_MAX = 2;
+const STROKE_WIDTH_STEP = 0.1;
+// 未设置文字颜色时颜色选择器的显示值（浅色主题默认前景色）。
+const DEFAULT_TEXT_PREVIEW_COLOR = "#e6edf3";
 
 // 背景模式选项：solid 纯色 / image 上传图 / 两种轻量 CSS 动画。
 const BACKGROUND_MODES = [
@@ -111,6 +117,11 @@ export default function SettingsPanel({ preferences, onChange }: {
             background_blur: 0,
             background_opacity: 1.0,
             background_overlay: 0,
+            text_color: "",
+            text_color_override_ansi: false,
+            text_stroke_enabled: false,
+            text_stroke_color: "#000000",
+            text_stroke_width: 1,
           })}
           style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, background: "transparent", color: "var(--wssh-muted)", border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)", padding: "2px var(--wssh-space-2)", cursor: "pointer", fontSize: "var(--wssh-text-xs)" }}
         >
@@ -147,6 +158,8 @@ export default function SettingsPanel({ preferences, onChange }: {
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
+              color: preferences.text_color || undefined,
+              textShadow: buildTerminalTextShadow(preferences),
             }}
           >
             root@SA6400:~# 0123456789 中文预览
@@ -189,6 +202,69 @@ export default function SettingsPanel({ preferences, onChange }: {
             step={LINE_HEIGHT_STEP}
             onChange={(value) => update({ line_height: value })}
           />
+        </Section>
+
+        {/* 终端文字颜色与描边区 */}
+        <Section title="终端文字">
+          <label style={fieldLabelStyle}>
+            文字颜色
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)" }}>
+              <input
+                type="color"
+                value={preferences.text_color || DEFAULT_TEXT_PREVIEW_COLOR}
+                onChange={(event) => update({ text_color: event.target.value })}
+                style={{ width: 40, height: 26, padding: 0, border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)", background: "transparent", cursor: "pointer" }}
+              />
+              <span style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
+                {preferences.text_color || "跟随主题默认"}
+              </span>
+              <button
+                type="button"
+                onClick={() => update({ text_color: "" })}
+                style={{ marginLeft: "auto", background: "transparent", color: "var(--wssh-muted)", border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)", padding: "2px var(--wssh-space-2)", cursor: "pointer", font: "inherit", fontSize: "var(--wssh-text-xs)" }}
+              >
+                用默认
+              </button>
+            </div>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={preferences.text_color_override_ansi}
+              onChange={(event) => update({ text_color_override_ansi: event.target.checked })}
+            />
+            覆盖 ANSI 彩色（统一为上面的文字颜色）
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={preferences.text_stroke_enabled}
+              onChange={(event) => update({ text_stroke_enabled: event.target.checked })}
+            />
+            启用文字描边
+          </label>
+          {preferences.text_stroke_enabled && (
+            <>
+              <label style={fieldLabelStyle}>
+                描边颜色
+                <input
+                  type="color"
+                  value={preferences.text_stroke_color || "#000000"}
+                  onChange={(event) => update({ text_stroke_color: event.target.value })}
+                  style={{ width: 40, height: 26, padding: 0, border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)", background: "transparent", cursor: "pointer" }}
+                />
+              </label>
+              <Slider
+                label="描边粗细"
+                value={preferences.text_stroke_width}
+                display={`${preferences.text_stroke_width.toFixed(1)}px`}
+                min={STROKE_WIDTH_MIN}
+                max={STROKE_WIDTH_MAX}
+                step={STROKE_WIDTH_STEP}
+                onChange={(value) => update({ text_stroke_width: value })}
+              />
+            </>
+          )}
         </Section>
 
         {/* 背景区 */}

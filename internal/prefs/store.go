@@ -31,6 +31,16 @@ type Preferences struct {
 	BackgroundBlur    int     `json:"background_blur"`
 	BackgroundOpacity float64 `json:"background_opacity"`
 	BackgroundOverlay float64 `json:"background_overlay"`
+	// TextColor 是终端文字颜色（#rrggbb）；空串表示沿用主题默认前景色。
+	TextColor string `json:"text_color"`
+	// TextColorOverrideAnsi 开启后把 ANSI 16 色也统一成 TextColor，默认关闭以保留 ls/vim 的语义配色。
+	TextColorOverrideAnsi bool `json:"text_color_override_ansi"`
+	// TextStrokeEnabled 控制终端文字描边开关（DOM 渲染器下由文本层 text-shadow 实现）。
+	TextStrokeEnabled bool `json:"text_stroke_enabled"`
+	// TextStrokeColor 是描边颜色（#rrggbb）。
+	TextStrokeColor string `json:"text_stroke_color"`
+	// TextStrokeWidth 是描边粗细（像素），0 表示无描边。
+	TextStrokeWidth float64 `json:"text_stroke_width"`
 }
 
 // 背景模式常量：solid=纯色，image=上传图片，animated-gradient=渐变流光，animated-grid=网格流动。
@@ -60,6 +70,12 @@ const (
 	MaxBackgroundOpacity     = 1.0
 	MinBackgroundOverlay     = 0.0
 	MaxBackgroundOverlay     = 0.8
+	// 终端文字描边：0 表示不描边；上限 2px，再粗会糊掉小字号等宽字形。
+	MinTextStrokeWidth       = 0.0
+	MaxTextStrokeWidth       = 2.0
+	DefaultTextStrokeWidth   = 1.0
+	// 默认描边色用近黑，配合浅色文字在深色背景上有轮廓感。
+	DefaultTextStrokeColor   = "#000000"
 )
 
 // Default 返回默认偏好。
@@ -72,6 +88,9 @@ func Default() Preferences {
 		BackgroundBlur:    DefaultBackgroundBlur,
 		BackgroundOpacity: DefaultBackgroundOpacity,
 		BackgroundOverlay: DefaultBackgroundOverlay,
+		TextColor:         "",
+		TextStrokeColor:   DefaultTextStrokeColor,
+		TextStrokeWidth:   DefaultTextStrokeWidth,
 	}
 }
 
@@ -157,7 +176,30 @@ func (preferences Preferences) normalize() Preferences {
 	if preferences.FontFamily == "" {
 		preferences.FontFamily = DefaultFontFamily
 	}
+	preferences.TextColor = normalizeHexColor(preferences.TextColor)
+	preferences.TextStrokeColor = normalizeHexColor(preferences.TextStrokeColor)
+	if preferences.TextStrokeColor == "" {
+		preferences.TextStrokeColor = DefaultTextStrokeColor
+	}
+	preferences.TextStrokeWidth = clampFloat(preferences.TextStrokeWidth, MinTextStrokeWidth, MaxTextStrokeWidth)
 	return preferences
+}
+
+// normalizeHexColor 只接受 #rrggbb，非法值一律归空，避免把任意文本写进 CSS 变量造成样式注入。
+func normalizeHexColor(value string) string {
+	if len(value) != 7 || value[0] != '#' {
+		return ""
+	}
+	for index := 1; index < len(value); index++ {
+		character := value[index]
+		isDigit := character >= '0' && character <= '9'
+		isLowerHex := character >= 'a' && character <= 'f'
+		isUpperHex := character >= 'A' && character <= 'F'
+		if !isDigit && !isLowerHex && !isUpperHex {
+			return ""
+		}
+	}
+	return value
 }
 
 func clampInt(value int, minimum int, maximum int) int {

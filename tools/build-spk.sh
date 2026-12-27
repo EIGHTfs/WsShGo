@@ -98,12 +98,17 @@ replacements = {
     "arch=": 'arch="%s"' % arch,
     "dsmappname=": 'dsmappname="%s"' % dsm_app,
 }
+import os
 lines = open(path, encoding="utf-8").read().splitlines()
 out = []
 for line in lines:
     matched = next((value for key, value in replacements.items() if line.startswith(key)), None)
     out.append(matched if matched is not None else line)
-open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+# 源文件在只读挂载上可能是 555；先写临时文件再原子替换，避免直接覆盖被拒绝。
+tmp_path = path + ".tmp"
+with open(tmp_path, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(out) + "\n")
+os.replace(tmp_path, path)
 
 # ui/config 键名必须与 INFO dsmappname 逐字一致；端口按构建参数注入。
 import json
@@ -113,9 +118,11 @@ with open(config_path, encoding="utf-8") as handle:
 entry = config[".url"].pop(next(iter(config[".url"])))
 entry["port"] = port
 config[".url"][dsm_app] = entry
-with open(config_path, "w", encoding="utf-8") as handle:
+config_tmp_path = config_path + ".tmp"
+with open(config_tmp_path, "w", encoding="utf-8") as handle:
     json.dump(config, handle, ensure_ascii=False, indent=4)
     handle.write("\n")
+os.replace(config_tmp_path, config_path)
 PY
 
 # 4. 外层未压缩 tar，文件列表不带 ./ 前缀。

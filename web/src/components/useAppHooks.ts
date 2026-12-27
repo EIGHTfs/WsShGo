@@ -21,6 +21,11 @@ const FALLBACK_PREFERENCES: Preferences = {
   background_blur: 0,
   background_opacity: 1.0,
   background_overlay: 0,
+  text_color: "",
+  text_color_override_ansi: false,
+  text_stroke_enabled: false,
+  text_stroke_color: "#000000",
+  text_stroke_width: 1,
 };
 
 type SessionEntry = StoredSession;
