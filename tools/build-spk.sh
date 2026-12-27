@@ -47,6 +47,11 @@ WORK_DIR="$PROJECT_ROOT/.spk-build"
 PKG_SRC="$WORK_DIR/package-src"
 SPK_NAME="WsShGo-${ARCH}-${VERSION}"
 [ -n "$OUT_FILE" ] || OUT_FILE="$PROJECT_ROOT/${SPK_NAME}.spk"
+# 相对路径在子 shell cd 到 ASSEMBLE 后会写错位置，统一转成绝对路径。
+case "$OUT_FILE" in
+  /*) ;;
+  *) OUT_FILE="$(cd "$(dirname "$OUT_FILE")" && pwd)/$(basename "$OUT_FILE")" ;;
+esac
 
 # 每次构建从干净目录开始（仅清本脚本自己的临时构建目录）。
 rm -rf "$WORK_DIR"
