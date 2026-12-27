@@ -1,0 +1,31 @@
+#!/bin/sh
+# 生命周期函数库：preinst 阶段 target 尚未解压，故按需加载 service-setup.sh。
+set -u
+
+load_service_setup() {
+  setup_file="${SYNOPKG_PKGDEST:-/var/packages/WsShGo/target}/bin/service-setup.sh"
+  if [ -f "$setup_file" ]; then
+    . "$setup_file"
+    return 0
+  fi
+  return 1
+}
+
+preinst() { :; }
+postinst() { load_service_setup && service_postinst; }
+preuninst() { :; }
+postuninst() {
+  if load_service_setup; then
+    service_postuninst
+  else
+    # target 已移除时的兜底：仅按向导选项清理 var 内容。
+    if [ "${wizard_delete_data:-false}" = "true" ]; then
+      var_real="$(readlink -f "${SYNOPKG_PKGVAR:-}" 2>/dev/null || true)"
+      if [ -n "$var_real" ] && [ -d "$var_real" ]; then
+        find "$var_real" -mindepth 1 -delete 2>/dev/null || true
+      fi
+    fi
+  fi
+}
+preupgrade() { :; }
+postupgrade() { load_service_setup && service_postupgrade; }

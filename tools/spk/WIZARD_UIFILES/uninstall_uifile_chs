@@ -1,0 +1,23 @@
+[
+  {
+    "step_title": "卸载 WsShGo",
+    "items": [
+      {
+        "type": "singleselect",
+        "desc": "选择是否保留会话与系统信息数据。",
+        "subitems": [
+          {
+            "key": "wizard_keep_data",
+            "desc": "<b>仅卸载。</b>保留会话、令牌与配置，重新安装后恢复。",
+            "defaultValue": true
+          },
+          {
+            "key": "wizard_delete_data",
+            "desc": "<b style=\"color: red\">删除所有数据。（不可恢复！）</b>",
+            "defaultValue": false
+          }
+        ]
+      }
+    ]
+  }
+]

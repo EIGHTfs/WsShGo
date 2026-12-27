@@ -16,3 +16,5 @@ web/dist/*
 node_modules/
 node_modules.orig/
 .trash/
+.spk-build/
+*.spk

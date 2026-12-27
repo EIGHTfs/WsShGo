@@ -1,0 +1,10 @@
+#!/bin/sh
+# 群晖 start-stop-status 入口：委托给套件内 service-setup.sh（单一真相源）。
+set -u
+. "${SYNOPKG_PKGDEST:-/var/packages/WsShGo/target}/bin/service-setup.sh"
+case "${1:-}" in
+  start) service_start ;;
+  stop) service_stop ;;
+  status) service_status ;;
+  *) echo "用法: $0 {start|stop|status}" >&2; exit 4 ;;
+esac
