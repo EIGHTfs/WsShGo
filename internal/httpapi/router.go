@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,6 +11,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"io/fs"
+	"wsshgo/web"
 
 	"wsshgo/internal/auth"
 	"wsshgo/internal/prefs"
@@ -59,6 +63,7 @@ type Router struct {
 	recorder    *trace.Recorder
 	diskPath    string
 	webDir      string
+	embeddedFS  fs.FS
 	store       *sessionstore.Store
 	prefsStore  *prefs.Store
 }
@@ -69,15 +74,17 @@ type Router struct {
 // store 提供会话元数据（含解密后的密码），供目标机系统信息采集使用。
 // prefsStore 提供外观偏好与上传字体/背景资源。
 func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store) *Router {
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, store: store, prefsStore: prefsStore}
+	// 嵌入的前端产物作为默认源；运行时显式设置 WSSHGO_WEB_DIR 时优先用外部目录。
+	embeddedDist, err := fs.Sub(web.DistFS, "dist")
+	if err != nil {
+		panic("embedded web/dist unavailable: " + err.Error())
+	}
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, embeddedFS: embeddedDist, store: store, prefsStore: prefsStore}
 }
 
 // serveFrontend 托管前端静态资源并做 SPA 回退。
 // 单一服务同源托管是部署简化关键：前端 API 走相对路径，不需要 nginx/CORS 反代。
 func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request *http.Request) bool {
-	if router.webDir == "" {
-		return false
-	}
 	// 上传的字体与背景图直接从数据目录提供，与前端产物同源，不需要额外静态服务。
 	if router.prefsStore != nil {
 		if strings.HasPrefix(request.URL.Path, "/assets/fonts/") {
@@ -91,8 +98,14 @@ func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request 
 			return true
 		}
 	}
-	// 清理路径并校验越界：只服务 webDir 下的文件。
-	// 根路径清理后为 "."，属于合法请求，交给后面的 index.html 回退处理。
+	// 外部目录优先；未配置时回落到编译期嵌入的前端产物。
+	if router.webDir != "" {
+		return router.serveFrontendFromDisk(responseWriter, request)
+	}
+	return router.serveFrontendFromFS(responseWriter, request, router.embeddedFS)
+}
+
+func (router *Router) serveFrontendFromDisk(responseWriter http.ResponseWriter, request *http.Request) bool {
 	requestedPath := filepath.Clean(strings.TrimPrefix(request.URL.Path, "/"))
 	if requestedPath == ".." || strings.HasPrefix(requestedPath, ".."+string(filepath.Separator)) {
 		return false
@@ -100,7 +113,6 @@ func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request 
 	filePath := filepath.Join(router.webDir, requestedPath)
 	fileInfo, err := os.Stat(filePath)
 	if err != nil || fileInfo.IsDir() {
-		// 非文件路径回退到 index.html（SPA 客户端路由）。
 		filePath = filepath.Join(router.webDir, "index.html")
 		if _, err := os.Stat(filePath); err != nil {
 			return false
@@ -109,9 +121,33 @@ func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request 
 	} else if strings.HasSuffix(filePath, ".html") {
 		responseWriter.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	} else {
-		// Vite 产物文件名带内容 hash，可长缓存；版本变更即新文件名。
 		responseWriter.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(staticCacheMaxAgeSeconds)+", immutable")
 	}
 	http.ServeFile(responseWriter, request, filePath)
 	return true
+}
+
+func (router *Router) serveFrontendFromFS(responseWriter http.ResponseWriter, request *http.Request, fileSystem fs.FS) bool {
+	requestedPath := strings.TrimPrefix(path.Clean("/"+request.URL.Path), "/")
+	if requestedPath != "" {
+		if fileInfo, err := fs.Stat(fileSystem, requestedPath); err == nil && !fileInfo.IsDir() {
+			setFrontendCacheHeader(responseWriter, requestedPath)
+			http.FileServer(http.FS(fileSystem)).ServeHTTP(responseWriter, request)
+			return true
+		}
+	}
+	if _, err := fs.Stat(fileSystem, "index.html"); err != nil {
+		return false
+	}
+	responseWriter.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	http.FileServer(http.FS(fileSystem)).ServeHTTP(responseWriter, request)
+	return true
+}
+
+func setFrontendCacheHeader(responseWriter http.ResponseWriter, requestedPath string) {
+	if strings.HasSuffix(requestedPath, ".html") {
+		responseWriter.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		return
+	}
+	responseWriter.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(staticCacheMaxAgeSeconds)+", immutable")
 }

@@ -41,7 +41,8 @@ func Load() Config {
 		DataDir:     envOrDefault("WSSHGO_DATA_DIR", "./data"),
 		Token:       os.Getenv("WSSHGO_TOKEN"),
 		TokenSecret: os.Getenv("WSSHGO_TOKEN_SECRET"),
-		WebDir:      envOrDefault("WSSHGO_WEB_DIR", "./web/dist"),
+		// 默认使用编译期嵌入的前端产物；部署外部目录时才设置 WSSHGO_WEB_DIR。
+		WebDir: os.Getenv("WSSHGO_WEB_DIR"),
 	}
 }
 
