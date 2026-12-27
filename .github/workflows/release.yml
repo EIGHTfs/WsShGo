@@ -150,22 +150,38 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      - name: Extract release notes for tag
+      - name: Render release body from template and actual assets
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          python3 - "$TAG" <<'PY'
-          import sys
+          python3 - "$RELEASE_TAG" <<'PY'
+          import os, re, sys
           tag = sys.argv[1]
-          lines = open("RELEASE_NOTES.md", encoding="utf-8").read().splitlines()
-          heading = "## " + tag
-          start = next((i for i, line in enumerate(lines) if line.strip() == heading), None)
-          if start is None:
-              raise SystemExit("RELEASE_NOTES.md 缺少章节: " + heading)
-          end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-          body = "\n".join(lines[start + 1:end]).strip()
+          template = open("RELEASE_NOTES.md", encoding="utf-8").read().strip()
+          assets = sorted(f for f in os.listdir("release-assets")
+                          if os.path.isfile(os.path.join("release-assets", f)))
+
+          # 下载表完全由实际资产名推导：后缀决定类型，文件名中的架构段决定平台。
+          spk_rows, bin_rows = [], []
+          for name in assets:
+              lower = name.lower()
+              if lower.endswith(".spk"):
+                  arch = re.search(r"(x86_64|arm64|aarch64)", lower)
+                  arch_label = "x86_64" if arch and arch.group(1) == "x86_64" else (arch.group(1) if arch else "未知架构")
+                  spk_rows.append(f"| 群晖 {arch_label} | `{name}` | 套件中心安装后点「打开」 |")
+              elif lower.endswith(".tar.gz"):
+                  arch = re.search(r"(amd64|arm64|aarch64)", lower)
+                  arch_label = arch.group(1) if arch else "未知架构"
+                  bin_rows.append(f"| Linux {arch_label} | `{name}` | 解压后运行其中的 `wsshgo-linux-{arch_label}` |")
+
+          table = ""
+          if spk_rows or bin_rows:
+              table = "\n| 平台 | 资产 | 启动方式 |\n|---|---|---|\n" + "\n".join(spk_rows + bin_rows)
+
+          # 模板中的「## 下载」段落提示替换为实际资产表，其余说明保持模板原文。
+          body = re.sub(r"## 下载\n.*?(?=\n## |\Z)", "## 下载" + table + "\n", template, flags=re.DOTALL)
           open("release-body.md", "w", encoding="utf-8").write(body + "\n")
-          print("release body:", len(body), "chars")
+          print(f"release body: {len(body)} chars, {len(assets)} assets ({len(spk_rows)} SPK, {len(bin_rows)} binary)")
           PY
 
       - name: Publish single release
