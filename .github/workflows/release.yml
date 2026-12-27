@@ -1,10 +1,10 @@
-name: Release binary
+name: Release binary and SPK
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.1.1)'
+        description: 'Release tag to publish (e.g. v0.1.1); empty = derive from web/package.json'
         required: false
         default: ''
   push:
@@ -15,7 +15,37 @@ permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      spk_version: ${{ steps.version.outputs.spk_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+
+      - name: Determine release tag and SPK version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            PKG_VERSION="$(node -p "require('./web/package.json').version")"
+            TAG="v${PKG_VERSION}"
+          fi
+          PKG_VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "spk_version=${PKG_VER%%-*}-1" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -29,8 +59,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # 手动触发时始终构建 main 的最新代码，tag 仅作为发布标签；
-          # tag push 触发时则用该 tag 对应的源码。
           ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
 
       - name: Setup Go
@@ -58,15 +86,56 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           go build -trimpath -ldflags "-s -w" -o "wsshgo-${GOOS}-${GOARCH}" ./cmd/wsshgo
+          tar czf "wsshgo-${GOOS}-${GOARCH}.tar.gz" "wsshgo-${GOOS}-${GOARCH}"
 
-      - name: Package release asset
-        run: |
-          tar -czf "wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" \
-            "wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}" README.md DESIGN.md
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}
 
-      - name: Publish release
+      - name: Publish binary release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
           files: wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
-          generate_release_notes: true
+
+  spk:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            spk_arch: x86_64
+          - goos: linux
+            goarch: arm64
+            spk_arch: arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+
+      - name: Download binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: .spk-input
+
+      - name: Build SPK
+        env:
+          WSSHGO_SPK_VERSION: ${{ needs.prepare.outputs.spk_version }}
+          WSSHGO_SPK_ARCH: ${{ matrix.spk_arch }}
+          WSSHGO_BIN: ${{ github.workspace }}/.spk-input/wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}
+        run: |
+          chmod +x "$WSSHGO_BIN"
+          bash tools/build-spk.sh --bin "$WSSHGO_BIN" --arch "$WSSHGO_SPK_ARCH" --version "$WSSHGO_SPK_VERSION" --out "WsShGo-${WSSHGO_SPK_ARCH}-${WSSHGO_SPK_VERSION}.spk"
+
+      - name: Publish SPK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          files: WsShGo-${{ matrix.spk_arch }}-${{ needs.prepare.outputs.spk_version }}.spk
