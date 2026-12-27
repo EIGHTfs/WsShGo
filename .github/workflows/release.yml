@@ -125,6 +125,7 @@ jobs:
           WSSHGO_SPK_ARCH: ${{ matrix.spk_arch }}
           WSSHGO_BIN: ${{ github.workspace }}/.spk-input/wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}
         run: |
+          tar xzf ".spk-input/wsshgo-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C .spk-input
           chmod +x "$WSSHGO_BIN"
           bash tools/build-spk.sh --bin "$WSSHGO_BIN" --arch "$WSSHGO_SPK_ARCH" --version "$WSSHGO_SPK_VERSION" --out "WsShGo-${WSSHGO_SPK_ARCH}-${WSSHGO_SPK_VERSION}.spk"
 
