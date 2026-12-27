@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import type { SystemStats } from "../core/types";
 import { getSystemStats } from "../core/api";
+import { ActivityIcon, CpuIcon, DiskIcon, MemoryIcon, ServerIcon } from "./Icons";
 
 // 具名常量：状态刷新间隔与字节换算，集中定义避免散落魔数。
 // 目标机采集要新建 SSH 连接，开销比读本机 /proc 大，所以用较长间隔。
 const STATS_REFRESH_MS = 5000;
 const BYTES_PER_GIGABYTE = 1024 * 1024 * 1024;
-// 磁盘列表区最大高度：约容纳 3 条盘（每条约 54px + 间距）。
-// 多盘 NAS 有十几块盘，不限高会把右侧栏撑到整页超高；超出部分在区域内滚动。
-const DISK_LIST_MAX_HEIGHT = "200px";
+// 磁盘列表高度不写死：右侧栏用 flex 列布局，磁盘区吃掉顶部指标之外的全部剩余空间，
+// 视口变高自动多显示几块盘、变矮自动收缩并滚动；盘少时也不留固定高度的死空白。
 
 // 把字节数格式化成 GB 文本，供内存/磁盘容量显示。
 function formatGigabytes(byteCount: number): string {
@@ -82,10 +82,12 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
   }
 
   // CPU/内存走通用指标条；磁盘在竖栏里是逐块列表，compact 仍用单块摘要。
+  // 每项带图标，统一语义识别，不靠纯文字标签。
   const metricRows = [
-    { label: "CPU", value: `${stats.cpu_percent.toFixed(0)}%`, sub: `${stats.cpu_cores} 核`, percent: stats.cpu_percent },
+    { label: "CPU", icon: CpuIcon, value: `${stats.cpu_percent.toFixed(0)}%`, sub: `${stats.cpu_cores} 核`, percent: stats.cpu_percent },
     {
       label: "内存",
+      icon: MemoryIcon,
       value: `${stats.memory_percent.toFixed(0)}%`,
       sub: `${formatGigabytes(stats.memory_used_bytes)} / ${formatGigabytes(stats.memory_total_bytes)}`,
       percent: stats.memory_percent,
@@ -93,6 +95,7 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
   ];
   const diskSummaryRow = {
     label: "磁盘",
+    icon: DiskIcon,
     value: `${stats.disk_percent.toFixed(0)}%`,
     sub: `${formatGigabytes(stats.disk_used_bytes)} / ${formatGigabytes(stats.disk_total_bytes)}`,
     percent: stats.disk_percent,
@@ -121,48 +124,59 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
           width: "min(720px, 100%)",
         }}
       >
-        {[...metricRows, diskSummaryRow].map((row) => (
-          <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
-              <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
-              <span style={{ color: "var(--wssh-fg)" }}>{row.value}</span>
+        {[...metricRows, diskSummaryRow].map((row) => {
+          const RowIcon = row.icon;
+          return (
+            <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "var(--wssh-text-sm)" }}>
+                <span style={{ color: "var(--wssh-muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><RowIcon size={15} /> {row.label}</span>
+                <span style={{ color: "var(--wssh-fg)" }}>{row.value}</span>
+              </div>
+              <MeterBar percent={row.percent} />
+              <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
             </div>
-            <MeterBar percent={row.percent} />
-            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
-          </div>
-        ))}
-        <div style={{ gridColumn: "1 / -1", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
-          负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
+          );
+        })}
+        <div style={{ gridColumn: "1 / -1", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <ActivityIcon size={14} /> 负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
         </div>
       </div>
     );
   }
 
   return (
-    <div style={{ display: "grid", gap: "var(--wssh-space-4)", padding: "var(--wssh-space-4)" }}>
-      <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
-        {termId ? "目标主机" : "网关主机"}
+    <div style={{
+      height: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column",
+      gap: "var(--wssh-space-4)", padding: "var(--wssh-space-4)", overflow: "hidden",
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)", color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em", flex: "none" }}>
+        <ServerIcon size={15} /> {termId ? "目标主机" : "网关主机"}
       </div>
-      {metricRows.map((row) => (
-        <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--wssh-text-sm)" }}>
-            <span style={{ color: "var(--wssh-muted)" }}>{row.label}</span>
-            <span>{row.value}</span>
+      {metricRows.map((row) => {
+        const RowIcon = row.icon;
+        return (
+          <div key={row.label} style={{ display: "grid", gap: "var(--wssh-space-2)", flex: "none" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "var(--wssh-text-sm)" }}>
+              <span style={{ color: "var(--wssh-muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><RowIcon size={15} /> {row.label}</span>
+              <span>{row.value}</span>
+            </div>
+            <MeterBar percent={row.percent} />
+            <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
           </div>
-          <MeterBar percent={row.percent} />
-          <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>{row.sub}</div>
+        );
+      })}
+      <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "var(--wssh-space-2)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em", flex: "none" }}>
+          <DiskIcon size={15} /> 磁盘 ({disks.length})
         </div>
-      ))}
-      <div style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
-        <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-sm)", letterSpacing: "0.08em" }}>
-          磁盘 ({disks.length})
-        </div>
-        {/* 固定高度滚动区：多盘 NAS 十几块盘不限高会把右侧栏撑到整页超高。 */}
+        {/* 动态限高：flex:1 + minHeight:0 吃掉剩余空间，视口变化自适应，超出区域内滚动。 */}
         <div
           style={{
-            maxHeight: DISK_LIST_MAX_HEIGHT,
+            flex: 1,
+            minHeight: 0,
             overflowY: "auto",
             display: "grid",
+            alignContent: "start",
             gap: "var(--wssh-space-3)",
             // 滚动条占位，避免内容贴边被裁。
             paddingRight: "var(--wssh-space-1)",
@@ -173,9 +187,9 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
               <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--wssh-space-2)", fontSize: "var(--wssh-text-sm)" }}>
                 <span
                   title={disk.mount_point}
-                  style={{ color: "var(--wssh-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  style={{ color: "var(--wssh-muted)", display: "inline-flex", alignItems: "center", gap: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                 >
-                  {disk.mount_point}
+                  <DiskIcon size={13} style={{ flex: "none" }} /> {disk.mount_point}
                 </span>
                 <span
                   style={{
@@ -203,8 +217,8 @@ export default function SystemPanel({ compact = false, isNarrow = false, termId 
           ))}
         </div>
       </div>
-      <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>
-        负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", flex: "none" }}>
+        <ActivityIcon size={13} /> 负载 {stats.load_average.map((value) => value.toFixed(2)).join("  ")}
       </div>
     </div>
   );

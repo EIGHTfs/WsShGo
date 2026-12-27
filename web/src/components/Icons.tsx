@@ -178,12 +178,63 @@ export function RefreshIcon(props: IconProps) {
   );
 }
 
+// 右侧面板开关图标（侧栏 + 右向竖条）。
+export function PanelRightIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </IconBase>
+  );
+}
+
 // 上传图标。
 export function UploadIcon(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M12 16V4M7 9l5-5 5 5" />
       <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+    </IconBase>
+  );
+}
+
+// 处理器图标：右栏 CPU 指标。
+export function CpuIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="6" y="6" width="12" height="12" rx="1" />
+      <path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5" />
+    </IconBase>
+  );
+}
+
+// 内存条图标：右栏内存指标。
+export function MemoryIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="2" y="7" width="20" height="10" rx="1" />
+      <path d="M6 7v10M10 7v10M14 7v10M18 7v10M5 17v3M19 17v3" />
+    </IconBase>
+  );
+}
+
+// 磁盘图标：右栏磁盘标题与逐块挂载点。
+export function DiskIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="2" y="14" width="20" height="7" rx="1.5" />
+      <circle cx="6.5" cy="17.5" r="1" />
+      <path d="M5 14V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8" />
+      <path d="M9 10h6" />
+    </IconBase>
+  );
+}
+
+// 负载曲线图标：右栏负载指标。
+export function ActivityIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2 12h4l3-7 4 14 3-7h6" />
     </IconBase>
   );
 }
