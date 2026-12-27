@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -65,6 +66,29 @@ func (manager *Manager) Verify(provided string) bool {
 	expected := manager.token
 	manager.mu.Unlock()
 	return hmac.Equal([]byte(provided), []byte(expected))
+}
+
+// portalCookieLabel 是门户自动登录 cookie 值里 HMAC 使用的固定消息。
+// cookie 值由「当前令牌 + 固定消息」派生，令牌轮换后旧 cookie 自动失效，
+// 下次文档导航会重新 302 带新令牌，不需要额外维护 cookie 版本。
+const portalCookieLabel = "wsshgo-portal-auth"
+
+// PortalCookieValue 计算门户自动登录 cookie 的值。
+func (manager *Manager) PortalCookieValue() string {
+	manager.mu.Lock()
+	token := manager.token
+	manager.mu.Unlock()
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte(portalCookieLabel))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyPortalCookie 用常量时间比较门户 cookie 值；空值或令牌已轮换时无效。
+func (manager *Manager) VerifyPortalCookie(value string) bool {
+	if value == "" {
+		return false
+	}
+	return hmac.Equal([]byte(value), []byte(manager.PortalCookieValue()))
 }
 
 // Rotate 生成新的复杂令牌、写盘并替换内存值；旧令牌立即失效。

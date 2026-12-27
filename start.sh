@@ -114,6 +114,9 @@ build_cmd() {
   rm -rf "$WEB_DIST" 2>/dev/null
   mkdir -p "$WEB_DIST"
   cp -r "$build_dir/dist/." "$WEB_DIST"/ || return 1
+  # dist 目录在 git 里只跟踪 .gitkeep 占位；vite build 会清空产物目录把占位也删掉，
+  # 这里重建它，避免每次构建后 git 都显示 dist/.gitkeep 被删除。
+  : > "$WEB_DIST/.gitkeep"
   log "构建完成: $(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$WEB_DIST/index.html" | head -1)"
 }
 

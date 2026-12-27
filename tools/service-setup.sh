@@ -38,6 +38,7 @@ service_start() {
   WSSHGO_LISTEN=":${LISTEN_PORT}" \
   WSSHGO_DATA_DIR="$DATA_DIR" \
   WSSHGO_TOKEN_SECRET="$TOKEN_SECRET" \
+  WSSHGO_PORTAL_AUTO_LOGIN="1" \
     nohup "$BIN_FILE" >> "$LOG_FILE" 2>&1 &
   echo $! > "$PID_FILE"
   attempt=0

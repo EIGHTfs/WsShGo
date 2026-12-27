@@ -7,11 +7,9 @@ import {
   type HTMLAttributes,
   type RefObject,
 } from "react";
-import { createTerminal, getPreferences, getTerminals, rotateToken, verifyToken } from "../core/api";
-import { applyPreferencesToRoot } from "../core/appearance";
-import { clearToken, getToken, setToken } from "../core/auth";
-import type { Preferences, SessionSpec, TermCreateRequest, StoredSession } from "../core/types";
-import ConnectionDialog, { type ConnectionSubmitDetail } from "./ConnectionDialog";
+import { consumeTokenFromUrl, getToken, setToken } from "../core/auth";
+import type { Preferences, StoredSession } from "../core/types";
+import ConnectionDialog from "./ConnectionDialog";
 import FilePanel from "./FilePanel";
 import SettingsPanel from "./SettingsPanel";
 import SystemPanel from "./SystemPanel";
@@ -33,13 +31,9 @@ import {
   TerminalIcon,
   UserIcon,
 } from "./Icons";
+import { useConnectionSubmit, useLoginPanelEvents, usePreferences, useSessionList, useTokenVerification } from "./useAppHooks";
 
-const TERMINAL_COLUMNS = 80;
-const TERMINAL_ROWS = 24;
-const DEFAULT_TERM = "xterm-256color";
-const EMPTY_PRIVATE_KEY_PATH = "";
 const NARROW_LAYOUT_BREAKPOINT = 900;
-const SESSIONS_REFRESH_MS = 2000;
 const RIGHT_PANE_WIDTH = 260;
 // 侧栏展开/收起动效时长，与 tokens.css 的 --wssh-duration 对齐。
 const PANE_TRANSITION_MS = 220;
@@ -85,7 +79,6 @@ const LEFT_VIEW_LABELS: Record<LeftPaneView, string> = {
 };
 const LEFT_VIEW_ORDER: LeftPaneView[] = ["sessions", "traces", "files", "settings"];
 
-type LoginSubmitDetail = { token: string };
 type SessionEntry = StoredSession;
 
 declare global {
@@ -94,17 +87,6 @@ declare global {
       "wssh-login": DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>;
     }
   }
-}
-
-function normalizeConnectionDetail(detail: ConnectionSubmitDetail): SessionSpec {
-  return {
-    host: detail.host ?? "",
-    port: detail.port ?? 22,
-    username: detail.username ?? "",
-    password: detail.authType === "password" ? detail.password ?? "" : EMPTY_PRIVATE_KEY_PATH,
-    private_key_path: detail.authType === "password" ? EMPTY_PRIVATE_KEY_PATH : detail.privateKeyPath ?? EMPTY_PRIVATE_KEY_PATH,
-    term: DEFAULT_TERM,
-  };
 }
 
 function useIsNarrow(): boolean {
@@ -639,9 +621,15 @@ function WorkspaceView({ sessions, activeTermId, onSelect, isNarrow, leftView, o
 }
 
 export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => getToken() !== null);
-  const [sessions, setSessions] = useState<SessionEntry[]>([]);
-  const [activeTermId, setActiveTermId] = useState<string | null>(null);
+  // 门户自动登录：URL 带 ?token= 时（SPK 从群晖打开才会带）先写入本地存储再进入主界面。
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    const portalToken = consumeTokenFromUrl();
+    if (portalToken) {
+      setToken(portalToken);
+      return true;
+    }
+    return getToken() !== null;
+  });
   const [showConnectionDialog, setShowConnectionDialog] = useState(false);
   const [leftView, setLeftView] = useState<LeftView>("sessions");
   // 右栏开关状态本地记忆；数据与指标仍全部来自后端 API。
@@ -652,99 +640,11 @@ export default function App() {
   const loginRef = useRef<HTMLElement>(null);
   const isNarrow = useIsNarrow();
   const { width: leftWidth, startResize } = useLeftPaneWidth();
-  // 外观偏好来自后端 JSON；调节时先更新本地预览，SettingsPanel 防抖写回后端。
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
-
-  // 登录后拉取偏好并写入 CSS 变量；未登录时不请求以免 401。
-  useEffect(() => {
-    if (!isAuthenticated) {
-      return;
-    }
-    getPreferences()
-      .then((loaded) => {
-        setPreferences(loaded);
-        applyPreferencesToRoot(loaded);
-      })
-      .catch(() => {
-        // 读取失败时保持默认外观，不阻塞界面。
-      });
-  }, [isAuthenticated]);
-
-  const handlePreferencesChange = useCallback((next: Preferences) => {
-    setPreferences(next);
-    applyPreferencesToRoot(next);
-  }, []);
-
-  // 启动时校验已保存的令牌；轮换后旧令牌失效时自动回到登录页。
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    verifyToken().catch(() => {
-      clearToken();
-      setIsAuthenticated(false);
-    });
-  }, [isAuthenticated]);
-
-  // 会话列表全部来自后端 API；前端只消费。轮询感知 MCP/其它浏览器建的会话。
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let active = true;
-    const refresh = () => {
-      getTerminals()
-        .then((terms) => {
-          if (!active) return;
-          setSessions(terms);
-          setActiveTermId((current) => (current && terms.some((term) => term.term_id === current) ? current : terms[0]?.term_id ?? null));
-        })
-        .catch(() => {});
-    };
-    refresh();
-    const timer = window.setInterval(refresh, SESSIONS_REFRESH_MS);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    const loginElement = loginRef.current;
-    if (!loginElement) return;
-    const handleLoginSubmit = (event: Event) => {
-      const { token } = (event as CustomEvent<LoginSubmitDetail>).detail;
-      setToken(token);
-      verifyToken()
-        .then(() => { setErrorMessage(null); setIsAuthenticated(true); })
-        .catch(() => { clearToken(); setErrorMessage("访问令牌无效"); });
-    };
-    const handleTokenRotate = () => {
-      const wcElement = loginElement as HTMLElement & { setNewToken?: (token: string) => void };
-      const currentToken = getToken() || "";
-      rotateToken(currentToken)
-        .then(({ token }) => {
-          setToken(token);
-          wcElement.setNewToken?.(token);
-          setErrorMessage("已生成新令牌，请妥善保存（旧令牌已失效）");
-          setIsAuthenticated(true);
-        })
-        .catch(() => {
-          setErrorMessage("生成失败：请先填入当前有效令牌");
-        });
-    };
-    loginElement.addEventListener("login-submit", handleLoginSubmit);
-    loginElement.addEventListener("token-rotate", handleTokenRotate);
-    return () => {
-      loginElement.removeEventListener("login-submit", handleLoginSubmit);
-      loginElement.removeEventListener("token-rotate", handleTokenRotate);
-    };
-  }, [isAuthenticated]);
-
-  const handleConnectionSubmit = useCallback((detail: ConnectionSubmitDetail) => {
-    const request: TermCreateRequest = {
-      term_id: detail.termId || crypto.randomUUID(),
-      session: normalizeConnectionDetail(detail),
-      columns: TERMINAL_COLUMNS,
-      rows: TERMINAL_ROWS,
-    };
-    createTerminal(request)
-      .then((response) => { setActiveTermId(response.term_id); setShowConnectionDialog(false); setErrorMessage(null); })
-      .catch(() => setErrorMessage("创建终端失败，请检查连接参数"));
-  }, []);
+  const { sessions, activeTermId, setActiveTermId } = useSessionList(isAuthenticated);
+  const { activePreferences, handlePreferencesChange } = usePreferences(isAuthenticated);
+  useTokenVerification(isAuthenticated, setIsAuthenticated);
+  useLoginPanelEvents(loginRef, isAuthenticated, setIsAuthenticated, setErrorMessage);
+  const handleConnectionSubmit = useConnectionSubmit(setActiveTermId, setShowConnectionDialog, setErrorMessage);
 
   if (!isAuthenticated) return <LoginView loginRef={loginRef} errorMessage={errorMessage} isNarrow={isNarrow} />;
   // 空状态没有左栏，轨迹只能全屏展示；有点击会话时轨迹在左栏内切换。
@@ -771,12 +671,6 @@ export default function App() {
     } else {
       setShowTraces(true);
     }
-  };
-
-  const activePreferences = preferences ?? {
-    font_family: "JetBrains Mono", font_size: 14, line_height: 1.2,
-    background_mode: "solid", background_image: "", background_blur: 0,
-    background_opacity: 1.0, background_overlay: 0,
   };
 
   return (

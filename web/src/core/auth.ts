@@ -24,3 +24,20 @@ export function clearToken(): void {
     // 同上。
   }
 }
+
+// 门户自动登录：后端在文档导航时 302 到 /?token=<当次令牌>，这里取出令牌写入本地存储，
+// 并把地址栏里的令牌抹掉（避免留在历史记录与截图里）。没有该参数时返回 null。
+export function consumeTokenFromUrl(): string | null {
+  try {
+    const currentUrl = new URL(window.location.href);
+    const token = currentUrl.searchParams.get("token");
+    if (!token) {
+      return null;
+    }
+    currentUrl.searchParams.delete("token");
+    window.history.replaceState(null, "", currentUrl.pathname + currentUrl.search + currentUrl.hash);
+    return token;
+  } catch {
+    return null;
+  }
+}

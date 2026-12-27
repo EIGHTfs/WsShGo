@@ -31,6 +31,9 @@ type Config struct {
 	Token       string
 	TokenSecret string
 	WebDir      string
+	// PortalAutoLogin 开启「从群晖套件门户打开时自动携带令牌登录」的入口收敛。
+	// 只有 SPK 的启动脚本会设置为 1；普通二进制与本地部署保持手动粘贴令牌。
+	PortalAutoLogin bool
 }
 
 // Load 读取运行配置，未设置的地方用默认值补齐。
@@ -43,6 +46,8 @@ func Load() Config {
 		TokenSecret: os.Getenv("WSSHGO_TOKEN_SECRET"),
 		// 默认使用编译期嵌入的前端产物；部署外部目录时才设置 WSSHGO_WEB_DIR。
 		WebDir: os.Getenv("WSSHGO_WEB_DIR"),
+		// 套件门户打开自动带令牌；仅 SPK 启动脚本开启，普通部署保持手动令牌。
+		PortalAutoLogin: os.Getenv("WSSHGO_PORTAL_AUTO_LOGIN") == "1",
 	}
 }
 

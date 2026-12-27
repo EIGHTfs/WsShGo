@@ -66,6 +66,8 @@ type Router struct {
 	embeddedFS  fs.FS
 	store       *sessionstore.Store
 	prefsStore  *prefs.Store
+	// portalAutoLogin 开启后，文档导航请求按「入口收敛」自动带上当前令牌（见 portal.go）。
+	portalAutoLogin bool
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
@@ -73,18 +75,23 @@ type Router struct {
 // webDir 是前端构建产物目录；由本服务直接托管，前端与 API 同源，无需反向代理。
 // store 提供会话元数据（含解密后的密码），供目标机系统信息采集使用。
 // prefsStore 提供外观偏好与上传字体/背景资源。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store) *Router {
+// portalAutoLogin 开启「从群晖套件门户打开时自动携带令牌登录」的入口收敛。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store, portalAutoLogin bool) *Router {
 	// 嵌入的前端产物作为默认源；运行时显式设置 WSSHGO_WEB_DIR 时优先用外部目录。
 	embeddedDist, err := fs.Sub(web.DistFS, "dist")
 	if err != nil {
 		panic("embedded web/dist unavailable: " + err.Error())
 	}
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, embeddedFS: embeddedDist, store: store, prefsStore: prefsStore}
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, embeddedFS: embeddedDist, store: store, prefsStore: prefsStore, portalAutoLogin: portalAutoLogin}
 }
 
 // serveFrontend 托管前端静态资源并做 SPA 回退。
 // 单一服务同源托管是部署简化关键：前端 API 走相对路径，不需要 nginx/CORS 反代。
 func (router *Router) serveFrontend(responseWriter http.ResponseWriter, request *http.Request) bool {
+	// 套件门户入口收敛（仅 SPK 开启）：文档导航按需 302 补当前令牌，详见 portal.go。
+	if router.maybePortalAutoLogin(responseWriter, request) {
+		return true
+	}
 	// 上传的字体与背景图直接从数据目录提供，与前端产物同源，不需要额外静态服务。
 	if router.prefsStore != nil {
 		if strings.HasPrefix(request.URL.Path, "/assets/fonts/") {
