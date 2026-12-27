@@ -28,6 +28,18 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleListTerminals(responseWriter, request)
 	case request.URL.Path == "/api/files" && request.Method == http.MethodGet:
 		router.handleListFiles(responseWriter, request)
+	case request.URL.Path == "/api/files" && request.Method == http.MethodDelete:
+		router.handleDeleteFile(responseWriter, request)
+	case request.URL.Path == "/api/files/content" && request.Method == http.MethodGet:
+		router.handleReadFileContent(responseWriter, request)
+	case request.URL.Path == "/api/files/download" && request.Method == http.MethodGet:
+		router.handleDownloadFile(responseWriter, request)
+	case request.URL.Path == "/api/files/mkdir" && request.Method == http.MethodPost:
+		router.handleMkdir(responseWriter, request)
+	case request.URL.Path == "/api/files/touch" && request.Method == http.MethodPost:
+		router.handleTouch(responseWriter, request)
+	case request.URL.Path == "/api/files/rename" && request.Method == http.MethodPost:
+		router.handleRename(responseWriter, request)
 	case request.URL.Path == "/api/prefs" && request.Method == http.MethodGet:
 		router.handleGetPrefs(responseWriter, request)
 	case request.URL.Path == "/api/prefs" && request.Method == http.MethodPut:

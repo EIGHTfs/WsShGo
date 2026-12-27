@@ -5,6 +5,7 @@ import type {
   TraceRecord,
   StoredSession,
   DirectoryListing,
+  TextFileResult,
   Preferences,
   UploadResponse,
 } from "./types";
@@ -131,6 +132,73 @@ export async function uploadAsset(kind: "font" | "background", file: File): Prom
 export async function getFiles(termId: string, targetPath: string): Promise<DirectoryListing> {
   const parameters = new URLSearchParams({ term_id: termId, path: targetPath });
   return await getAuthenticated<DirectoryListing>(`/api/files?${parameters.toString()}`);
+}
+
+// 读取文本文件内容（GET /api/files/content）；超限或二进制由后端标记。
+export async function getFileContent(termId: string, targetPath: string): Promise<TextFileResult> {
+  const parameters = new URLSearchParams({ term_id: termId, path: targetPath });
+  return await getAuthenticated<TextFileResult>(`/api/files/content?${parameters.toString()}`);
+}
+
+// 对文件执行写操作（mkdir / touch / rename / delete）：统一带令牌发请求。
+async function sendFileAction(method: string, path: string, parameters: URLSearchParams): Promise<void> {
+  const token = getToken();
+  const response = await fetch(withVersion(`${API_BASE}${path}?${parameters.toString()}`), {
+    method,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) {
+        message = body.error;
+      }
+    } catch {
+      // 响应不是 JSON 时保留状态码。
+    }
+    throw new Error(message);
+  }
+}
+
+export async function makeDirectory(termId: string, targetPath: string): Promise<void> {
+  await sendFileAction("POST", "/api/files/mkdir", new URLSearchParams({ term_id: termId, path: targetPath }));
+}
+
+export async function touchFile(termId: string, targetPath: string): Promise<void> {
+  await sendFileAction("POST", "/api/files/touch", new URLSearchParams({ term_id: termId, path: targetPath }));
+}
+
+export async function renamePath(termId: string, oldPath: string, newPath: string): Promise<void> {
+  await sendFileAction("POST", "/api/files/rename", new URLSearchParams({ term_id: termId, old_path: oldPath, new_path: newPath }));
+}
+
+export async function deletePath(termId: string, targetPath: string): Promise<void> {
+  await sendFileAction("DELETE", "/api/files", new URLSearchParams({ term_id: termId, path: targetPath }));
+}
+
+// 下载文件或目录（目录由后端打 tar.gz）：把响应存成附件并触发浏览器保存。
+export async function downloadPath(termId: string, targetPath: string): Promise<void> {
+  const token = getToken();
+  const parameters = new URLSearchParams({ term_id: termId, path: targetPath });
+  const response = await fetch(withVersion(`${API_BASE}/api/files/download?${parameters.toString()}`), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new Error(`download failed: HTTP ${response.status}`);
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  const fileName = match ? decodeURIComponent(match[1]) : "download";
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 // 系统状态：不传 term_id 取网关本机（初始页），传了取目标主机（连接后）。

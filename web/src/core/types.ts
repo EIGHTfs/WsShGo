@@ -82,6 +82,17 @@ export interface DirectoryListing {
   entries: FileEntry[];
 }
 
+// 读取文本文件的结果，对应 GET /api/files/content。
+export interface TextFileResult {
+  path: string;
+  content: string;
+  size_bytes: number;
+  // 超过 1MB 时后端不返回内容，只给大小。
+  too_large: boolean;
+  // 含 NUL 字节判定为二进制，不返回内容。
+  binary: boolean;
+}
+
 // 外观偏好，对应 GET/PUT /api/prefs；由后端 JSON 权威存储，前端纯消费。
 export interface Preferences {
   font_family: string;

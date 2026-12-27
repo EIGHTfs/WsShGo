@@ -198,6 +198,36 @@ export function UploadIcon(props: IconProps) {
   );
 }
 
+// 下载图标（箭头向下 + 托盘）。
+export function DownloadIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 4v11M7 10l5 5 5-5" />
+      <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+    </IconBase>
+  );
+}
+
+// 重命名图标（铅笔）。
+export function PencilIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 20h4l10-10-4-4L4 16v4z" />
+      <path d="M13.5 6.5l4 4" />
+    </IconBase>
+  );
+}
+
+// 删除图标（垃圾桶）。
+export function TrashIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
+      <path d="M10 11v6M14 11v6" />
+    </IconBase>
+  );
+}
+
 // 处理器图标：右栏 CPU 指标。
 export function CpuIcon(props: IconProps) {
   return (
