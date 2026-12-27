@@ -28,14 +28,16 @@
 
 | 运行时 | 平台 |
 |---|---|
-| Go 1.25.5+、Node 22+ | Linux / macOS |
+| Release 单二进制（前端已嵌入，无需 Go/Node） | Linux amd64 / arm64 |
 
 ## 用法
 
 ### 启动
 
+从 [Releases](https://github.com/EIGHTfs/WsShGo/releases) 下载对应架构的 `wsshgo-linux-<arch>.tar.gz`，解压后：
+
 ```bash
-WSSHGO_LISTEN=":8088" WSSHGO_TOKEN_SECRET="<FIXED_SECRET>" WSSHGO_WEB_DIR="./web/dist" ./wsshgo
+WSSHGO_LISTEN=":8088" WSSHGO_TOKEN_SECRET="<FIXED_SECRET>" ./wsshgo-linux-amd64
 ```
 
 打开 `http://<主机IP>:8088/`，在登录页填入访问令牌。首次启动会自动生成复杂令牌并打印到启动日志；页面上的「生成复杂令牌」按钮可凭当前令牌一键轮换（旧令牌立即失效）。
