@@ -251,6 +251,10 @@ func (client *Client) UploadFile(directoryPath string, fileName string, reader i
 		return fmt.Errorf("文件名非法: %s", fileName)
 	}
 	destination := path.Join(cleanDirectory, cleanName)
+	// 目标目录可能还不存在：写入前先 mkdir -p，避免 cat 因父目录缺失直接失败。
+	if _, err := runCommand(client.sshClient, fmt.Sprintf("mkdir -p -- %s", quotePath(cleanDirectory))); err != nil {
+		return err
+	}
 	return client.writeStream(fmt.Sprintf("cat > %s", quotePath(destination)), reader)
 }
 
@@ -280,14 +284,63 @@ func (client *Client) UploadArchive(directoryPath string, archiveName string, re
 		return err
 	}
 	tempPath := path.Join(cleanDirectory, tempName)
+	cleanup := func() {
+		_, _ = runCommand(client.sshClient, fmt.Sprintf("rm -f -- %s", quotePath(tempPath)))
+	}
+	entries, listError := listArchiveEntries(client, tempPath, isTar)
+	if listError != nil {
+		cleanup()
+		return listError
+	}
+	// 解压前检查成员路径：拒绝绝对路径与含 .. 的穿越条目（zip-slip）。
+	if validateError := validateArchiveEntries(entries); validateError != nil {
+		cleanup()
+		return validateError
+	}
 	var extractError error
 	if isTar {
 		_, extractError = runCommand(client.sshClient, fmt.Sprintf("tar -xzf %s -C %s", quotePath(tempPath), quotePath(cleanDirectory)))
 	} else {
 		_, extractError = runCommand(client.sshClient, fmt.Sprintf("unzip -q -o %s -d %s", quotePath(tempPath), quotePath(cleanDirectory)))
 	}
-	_, _ = runCommand(client.sshClient, fmt.Sprintf("rm -f -- %s", quotePath(tempPath)))
+	cleanup()
 	return extractError
+}
+
+// listArchiveEntries 列出归档内的成员路径（解压前用于路径穿越校验）。
+func listArchiveEntries(client *Client, archivePath string, isTar bool) ([]string, error) {
+	command := fmt.Sprintf("unzip -Z1 %s", quotePath(archivePath))
+	if isTar {
+		command = fmt.Sprintf("tar -tzf %s", quotePath(archivePath))
+	}
+	output, err := runCommand(client.sshClient, command)
+	if err != nil {
+		return nil, fmt.Errorf("列出归档内容失败: %w", err)
+	}
+	entries := make([]string, 0, 32)
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			entries = append(entries, trimmed)
+		}
+	}
+	return entries, nil
+}
+
+// validateArchiveEntries 拒绝绝对路径与含 .. 段的成员，防止解压写到目标目录之外。
+func validateArchiveEntries(entries []string) error {
+	for _, entry := range entries {
+		normalized := strings.ReplaceAll(entry, "\\", "/")
+		if strings.HasPrefix(normalized, "/") {
+			return fmt.Errorf("归档包含绝对路径成员: %s", entry)
+		}
+		for _, segment := range strings.Split(normalized, "/") {
+			if segment == ".." {
+				return fmt.Errorf("归档包含路径穿越成员: %s", entry)
+			}
+		}
+	}
+	return nil
 }
 
 // randomHex 生成 n 字节随机数的十六进制串（归档临时文件名用）。
