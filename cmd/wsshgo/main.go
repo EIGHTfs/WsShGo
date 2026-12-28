@@ -25,10 +25,7 @@ func main() {
 	}
 	// 令牌是单用户唯一凭据；首次启动生成时打印一次供部署方取用。
 	log.Printf("access token: %s", authManager.Token())
-	terminalManager := terminal.NewTerminalManager(
-		config.TermIdleGraceSeconds,
-		config.ScrollbackCapBytes,
-	)
+	terminalManager := terminal.NewTerminalManager(config.ScrollbackCapBytes)
 	// 轨迹录制器与会话管理器共享同一进程；目录落在本地数据根，避免 CIFS 文件锁问题。
 	traceDir := filepath.Join(appConfig.DataDir, config.TraceSubdirectory)
 	traceRecorder, err := trace.NewRecorder(traceDir)

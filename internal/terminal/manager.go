@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -18,7 +17,7 @@ import (
 
 // LiveTerminal 是一条真实运行、且寿命长于任何单个浏览器连接的 SSH PTY shell。
 // 浏览器关掉只断开 WebSocket，不会碰这里的 SSH 会话：cwd、正在跑的命令、输出都留在内存中，
-// 直到附带同一个 termID 的浏览器重新连上来（或空闲超时被回收）。
+// 直到附带同一个 termID 的浏览器重新连上来，或被显式关闭（Destroy）才结束。
 type LiveTerminal struct {
 	ID          string
 	SessionSpec sshsvc.SessionSpec
@@ -29,7 +28,6 @@ type LiveTerminal struct {
 	stdinWriter  interface{ Write([]byte) (int, error) }
 	scrollback   *bytes.Buffer
 	attachedConn OutputSink
-	idleTimer    *time.Timer
 	closed       bool
 	collector    *commandCollector
 }
@@ -45,7 +43,6 @@ type OutputSink interface {
 type TerminalManager struct {
 	mu            sync.Mutex
 	terminals     map[string]*LiveTerminal
-	idleGrace     time.Duration
 	scrollbackCap int
 	recorder      *trace.Recorder
 	guard         *guard.Guard
@@ -75,11 +72,11 @@ func (manager *TerminalManager) SetRecorder(recorder *trace.Recorder) {
 }
 
 // NewTerminalManager 创建终端管理器。
-// 空闲时长与缓冲上限来自配置，不在这里写死，便于调整保活行为。
-func NewTerminalManager(idleGraceSeconds int, scrollbackCapBytes int) *TerminalManager {
+// 缓冲上限来自配置，不在这里写死。会话没有空闲自动回收：浏览器断开只解绑输出，
+// 会话要继续存活到被显式关闭（Destroy）——否则会在长任务运行中途把会话杀掉。
+func NewTerminalManager(scrollbackCapBytes int) *TerminalManager {
 	return &TerminalManager{
 		terminals:     make(map[string]*LiveTerminal),
-		idleGrace:     time.Duration(idleGraceSeconds) * time.Second,
 		scrollbackCap: scrollbackCapBytes,
 	}
 }
@@ -149,7 +146,7 @@ func (manager *TerminalManager) Get(termID string) (*LiveTerminal, bool) {
 	return liveTerminal, found
 }
 
-// Attach 把浏览器输出通道绑定到终端，并取消空闲回收计时。
+// Attach 把浏览器输出通道绑定到终端。
 // 返回当前缓冲的全部历史，供新连上的浏览器一次性回放。
 func (manager *TerminalManager) Attach(termID string, sink OutputSink) ([]byte, error) {
 	liveTerminal, found := manager.Get(termID)
@@ -162,10 +159,6 @@ func (manager *TerminalManager) Attach(termID string, sink OutputSink) ([]byte, 
 	if liveTerminal.closed {
 		return nil, ErrTerminalClosed
 	}
-	if liveTerminal.idleTimer != nil {
-		liveTerminal.idleTimer.Stop()
-		liveTerminal.idleTimer = nil
-	}
 	liveTerminal.attachedConn = sink
 
 	// 回放缓冲里的内容：拷一份出来，避免调用方与后续写入共享底层数组。
@@ -173,8 +166,9 @@ func (manager *TerminalManager) Attach(termID string, sink OutputSink) ([]byte, 
 	return history, nil
 }
 
-// Detach 解绑浏览器输出通道，并启动空闲回收计时。
-// 从此刻起终端仍在跑，但没人接收输出；超过空闲时长自动销毁，防止泄漏连接。
+// Detach 解绑浏览器输出通道。
+// 终端继续在后台运行（正在执行的命令、输出缓冲都保留），等浏览器重连回放；
+// 这里不做空闲回收——长任务运行期间没人附着是常态，会自动把会话杀掉的计时器不能留。
 func (manager *TerminalManager) Detach(termID string) {
 	liveTerminal, found := manager.Get(termID)
 	if !found {
@@ -183,12 +177,6 @@ func (manager *TerminalManager) Detach(termID string) {
 
 	liveTerminal.mu.Lock()
 	liveTerminal.attachedConn = nil
-	if liveTerminal.idleTimer != nil {
-		liveTerminal.idleTimer.Stop()
-	}
-	liveTerminal.idleTimer = time.AfterFunc(manager.idleGrace, func() {
-		manager.Destroy(termID)
-	})
 	liveTerminal.mu.Unlock()
 }
 
@@ -276,7 +264,7 @@ func (manager *TerminalManager) ListTerminals() string {
 	return strings.Join(lines, "\n")
 }
 
-// Destroy 主动销毁一条终端（浏览器显式关闭会话或空闲超时）。
+// Destroy 主动销毁一条终端（浏览器显式关闭会话、MCP 关闭会话）。
 func (manager *TerminalManager) Destroy(termID string) {
 	manager.mu.Lock()
 	liveTerminal, found := manager.terminals[termID]
@@ -293,9 +281,6 @@ func (manager *TerminalManager) Destroy(termID string) {
 	}
 	liveTerminal.mu.Lock()
 	liveTerminal.closed = true
-	if liveTerminal.idleTimer != nil {
-		liveTerminal.idleTimer.Stop()
-	}
 	liveTerminal.mu.Unlock()
 	liveTerminal.kill()
 }
