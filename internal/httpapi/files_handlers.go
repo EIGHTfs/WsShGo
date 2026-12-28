@@ -3,14 +3,20 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"wsshgo/internal/files"
 	"wsshgo/internal/sshsvc"
 )
+
+// maxUploadBytes 是单次上传请求的大小上限（1GB），防止无限流写满磁盘。
+const maxUploadBytes = 1 << 30
 
 // authorizeFileRequest 校验令牌并按 term_id 解析目标会话；失败时已写好响应。
 func (router *Router) authorizeFileRequest(responseWriter http.ResponseWriter, request *http.Request) (sshsvc.SessionSpec, bool) {
@@ -175,4 +181,146 @@ func (router *Router) handleDeleteFile(responseWriter http.ResponseWriter, reque
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleWriteFileContent 写入文本文件内容（PUT /api/files/content）。
+func (router *Router) handleWriteFileContent(responseWriter http.ResponseWriter, request *http.Request) {
+	client, ok := router.dialFileClient(responseWriter, request)
+	if !ok {
+		return
+	}
+	defer client.Close()
+	filePath, ok := requirePathParam(responseWriter, request)
+	if !ok {
+		return
+	}
+	payload := struct {
+		Content string `json:"content"`
+	}{}
+	limitedBody := http.MaxBytesReader(responseWriter, request.Body, files.MaxTextBytes+4096)
+	if err := json.NewDecoder(limitedBody).Decode(&payload); err != nil {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "请求体不是合法 JSON 或内容过大"})
+		return
+	}
+	if err := client.WriteText(filePath, payload.Content); err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleChmod 修改文件权限（POST /api/files/chmod）。
+func (router *Router) handleChmod(responseWriter http.ResponseWriter, request *http.Request) {
+	client, ok := router.dialFileClient(responseWriter, request)
+	if !ok {
+		return
+	}
+	defer client.Close()
+	targetPath, ok := requirePathParam(responseWriter, request)
+	if !ok {
+		return
+	}
+	mode := request.URL.Query().Get("mode")
+	if mode == "" {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "mode required"})
+		return
+	}
+	recursiveValue := strings.ToLower(request.URL.Query().Get("recursive"))
+	recursive := recursiveValue == "1" || recursiveValue == "true"
+	if err := client.Chmod(targetPath, mode, recursive); err != nil {
+		writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleUploadFile 上传一个或多个文件到目标目录（POST /api/files/upload）。
+// 支持一个 multipart 请求里带多个 file 字段；逐个流式写入，不收进内存。
+func (router *Router) handleUploadFile(responseWriter http.ResponseWriter, request *http.Request) {
+	client, ok := router.dialFileClient(responseWriter, request)
+	if !ok {
+		return
+	}
+	defer client.Close()
+	directoryPath, ok := requirePathParam(responseWriter, request)
+	if !ok {
+		return
+	}
+	request.Body = http.MaxBytesReader(responseWriter, request.Body, maxUploadBytes)
+	multipartReader, err := request.MultipartReader()
+	if err != nil {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "需要 multipart/form-data 上传"})
+		return
+	}
+	uploaded := 0
+	failures := make([]string, 0)
+	for {
+		part, nextErr := multipartReader.NextPart()
+		if nextErr == io.EOF {
+			break
+		}
+		if nextErr != nil {
+			failures = append(failures, "读取上传流失败: "+nextErr.Error())
+			break
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		name := part.FileName()
+		if uploadErr := client.UploadFile(directoryPath, name, part); uploadErr != nil {
+			failures = append(failures, name+": "+uploadErr.Error())
+		} else {
+			uploaded++
+		}
+		_ = part.Close()
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]interface{}{
+		"uploaded": uploaded,
+		"failed":   len(failures),
+		"errors":   failures,
+	})
+}
+
+// handleUploadArchive 上传归档并解压到目标目录（POST /api/files/upload-archive）。
+func (router *Router) handleUploadArchive(responseWriter http.ResponseWriter, request *http.Request) {
+	client, ok := router.dialFileClient(responseWriter, request)
+	if !ok {
+		return
+	}
+	defer client.Close()
+	directoryPath, ok := requirePathParam(responseWriter, request)
+	if !ok {
+		return
+	}
+	request.Body = http.MaxBytesReader(responseWriter, request.Body, maxUploadBytes)
+	multipartReader, err := request.MultipartReader()
+	if err != nil {
+		writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "需要 multipart/form-data 上传"})
+		return
+	}
+	for {
+		part, nextErr := multipartReader.NextPart()
+		if nextErr == io.EOF {
+			break
+		}
+		if nextErr != nil {
+			writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": nextErr.Error()})
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		name := part.FileName()
+		archiveErr := client.UploadArchive(directoryPath, name, part)
+		_ = part.Close()
+		if archiveErr != nil {
+			writeJSON(responseWriter, http.StatusInternalServerError, map[string]string{"error": archiveErr.Error()})
+			return
+		}
+		writeJSON(responseWriter, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	writeJSON(responseWriter, http.StatusBadRequest, map[string]string{"error": "缺少 file 字段"})
 }

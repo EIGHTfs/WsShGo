@@ -76,7 +76,7 @@ func main() {
 	log.Printf("guard rules loaded: %d", commandGuard.RuleCount())
 
 	// MCP Server 与 HTTP/WS 共享同一个 TerminalManager：AI 和人操作同一条 PTY。
-	mcpHandler := mcpserver.NewHandler(terminalManager, traceRecorder)
+	mcpHandler := mcpserver.NewHandler(terminalManager, traceRecorder, sessionStore)
 	prefsStore, err := prefs.NewStore(appConfig.DataDir)
 	if err != nil {
 		log.Fatalf("init prefs store: %v", err)

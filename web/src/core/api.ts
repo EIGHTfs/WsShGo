@@ -201,6 +201,68 @@ export async function downloadPath(termId: string, targetPath: string): Promise<
   URL.revokeObjectURL(objectUrl);
 }
 
+// 写入文本文件内容（PUT /api/files/content）。
+export async function saveFileContent(termId: string, targetPath: string, content: string): Promise<void> {
+  const token = getToken();
+  const parameters = new URLSearchParams({ term_id: termId, path: targetPath });
+  const response = await fetch(withVersion(`${API_BASE}/api/files/content?${parameters.toString()}`), {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ content }),
+  });
+  if (!response.ok) {
+    throw new Error(`保存失败: HTTP ${response.status}`);
+  }
+}
+
+// 修改文件权限（POST /api/files/chmod）。
+export async function chmodPath(termId: string, targetPath: string, mode: string, recursive: boolean): Promise<void> {
+  const parameters = new URLSearchParams({ term_id: termId, path: targetPath, mode, recursive: recursive ? "1" : "0" });
+  await sendFileAction("POST", "/api/files/chmod", parameters);
+}
+
+// 上传一个或多个文件到指定目录（multipart）。
+export async function uploadFiles(
+  termId: string,
+  directoryPath: string,
+  files: File[],
+): Promise<{ uploaded: number; failed: number; errors: string[] }> {
+  const token = getToken();
+  const parameters = new URLSearchParams({ term_id: termId, path: directoryPath });
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("file", file, file.name);
+  }
+  const response = await fetch(withVersion(`${API_BASE}/api/files/upload?${parameters.toString()}`), {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(`upload failed: HTTP ${response.status}`);
+  }
+  return await response.json();
+}
+
+// 上传归档（tar.gz / zip）并解压到指定目录。
+export async function uploadArchive(termId: string, directoryPath: string, file: File): Promise<void> {
+  const token = getToken();
+  const parameters = new URLSearchParams({ term_id: termId, path: directoryPath });
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  const response = await fetch(withVersion(`${API_BASE}/api/files/upload-archive?${parameters.toString()}`), {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(`archive upload failed: HTTP ${response.status}`);
+  }
+}
+
 // 系统状态：不传 term_id 取网关本机（初始页），传了取目标主机（连接后）。
 // 前端只消费，数据源由后端按 term_id 分流。
 export async function getSystemStats(termId?: string): Promise<SystemStats> {

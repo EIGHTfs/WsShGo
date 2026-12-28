@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
-import { deletePath, downloadPath, getFileContent, getFiles, makeDirectory, renamePath, touchFile } from "../core/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  chmodPath,
+  deletePath,
+  downloadPath,
+  getFileContent,
+  getFiles,
+  makeDirectory,
+  renamePath,
+  saveFileContent,
+  touchFile,
+  uploadArchive,
+  uploadFiles,
+} from "../core/api";
 import type { DirectoryListing, FileEntry, TextFileResult } from "../core/types";
-import { ArrowUpIcon, CloseIcon, DownloadIcon, FileIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon } from "./Icons";
+import { ArrowUpIcon, CloseIcon, DownloadIcon, FileIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon, UploadIcon } from "./Icons";
 
 // 文件大小单位与换算基数：1024 进制，与 df/ls 的 -B1 字节输出对应。
 const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
@@ -46,6 +58,12 @@ export default function FilePanel({ termId }: { termId: string | null }) {
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [nameInput, setNameInput] = useState("");
+  // 文本编辑与权限弹层状态。
+  const [editContent, setEditContent] = useState("");
+  const [chmodMode, setChmodMode] = useState("");
+  const [chmodRecursive, setChmodRecursive] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const archiveInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadPath = useCallback(
     (targetPath: string) => {
@@ -153,8 +171,12 @@ export default function FilePanel({ termId }: { termId: string | null }) {
       return;
     }
     setDialog({ kind: "preview", entry, loading: true, result: null, error: null });
+    setEditContent("");
+    setChmodMode("");
+    setChmodRecursive(false);
     getFileContent(termId, joinPath(currentPath, entry.name))
       .then((result) => {
+        setEditContent(result.content ?? "");
         setDialog((previous) => (previous && previous.kind === "preview" ? { ...previous, loading: false, result } : previous));
       })
       .catch((error: unknown) => {
@@ -164,6 +186,63 @@ export default function FilePanel({ termId }: { termId: string | null }) {
             : previous,
         );
       });
+  };
+
+  // 保存文本内容到目标文件。
+  const handleSaveContent = () => {
+    if (!termId || !dialog || dialog.kind !== "preview") {
+      return;
+    }
+    const targetPath = joinPath(currentPath, dialog.entry.name);
+    void runAction(async () => {
+      await saveFileContent(termId, targetPath, editContent);
+      loadPath(currentPath);
+    });
+  };
+
+  // 应用权限修改。
+  const handleChmod = () => {
+    if (!termId || !dialog || dialog.kind !== "preview") {
+      return;
+    }
+    const targetPath = joinPath(currentPath, dialog.entry.name);
+    void runAction(async () => {
+      await chmodPath(termId, targetPath, chmodMode.trim(), chmodRecursive);
+      loadPath(currentPath);
+    });
+  };
+
+  // 上传普通文件到当前目录。
+  const handleUploadFiles = (fileList: FileList | null) => {
+    if (!termId || !fileList || fileList.length === 0) {
+      return;
+    }
+    const files = Array.from(fileList);
+    void runAction(async () => {
+      const result = await uploadFiles(termId, currentPath, files);
+      if (result.failed > 0) {
+        setActionError(`上传失败 ${result.failed} 个: ${result.errors.join("; ")}`);
+      }
+      loadPath(currentPath);
+    });
+    if (uploadInputRef.current) {
+      uploadInputRef.current.value = "";
+    }
+  };
+
+  // 上传归档并解压到当前目录。
+  const handleUploadArchive = (fileList: FileList | null) => {
+    if (!termId || !fileList || fileList.length === 0) {
+      return;
+    }
+    const archive = fileList[0];
+    void runAction(async () => {
+      await uploadArchive(termId, currentPath, archive);
+      loadPath(currentPath);
+    });
+    if (archiveInputRef.current) {
+      archiveInputRef.current.value = "";
+    }
   };
 
   if (!termId) {
@@ -177,7 +256,7 @@ export default function FilePanel({ termId }: { termId: string | null }) {
   const canGoUp = currentPath !== ROOT_PATH;
 
   return (
-    <div style={{ display: "grid", gridTemplateRows: "auto auto 1fr auto", height: "100%", minHeight: 0 }}>
+    <div style={{ display: "grid", gridTemplateRows: "auto auto auto 1fr auto", height: "100%", minHeight: 0 }}>
       <div
         style={{
           display: "flex",
@@ -189,12 +268,6 @@ export default function FilePanel({ termId }: { termId: string | null }) {
       >
         <strong style={{ fontSize: "var(--wssh-text-sm)" }}>文件管理</strong>
         <div style={{ marginLeft: "auto", display: "flex", gap: "var(--wssh-space-1)" }}>
-          <button type="button" title="新建目录" aria-label="新建目录" onClick={() => openNameDialog("mkdir")} style={miniTextButtonStyle}>
-            目录+
-          </button>
-          <button type="button" title="新建文件" aria-label="新建文件" onClick={() => openNameDialog("touch")} style={miniTextButtonStyle}>
-            文件+
-          </button>
           <button
             type="button"
             title="返回上级目录"
@@ -215,6 +288,43 @@ export default function FilePanel({ termId }: { termId: string | null }) {
             <RefreshIcon size={15} />
           </button>
         </div>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "var(--wssh-space-1)",
+          padding: "var(--wssh-space-1) var(--wssh-space-3)",
+          borderBottom: "1px solid var(--wssh-line)",
+        }}
+      >
+        <button type="button" title="新建目录" aria-label="新建目录" onClick={() => openNameDialog("mkdir")} style={miniTextButtonStyle}>
+          目录+
+        </button>
+        <button type="button" title="新建文件" aria-label="新建文件" onClick={() => openNameDialog("touch")} style={miniTextButtonStyle}>
+          文件+
+        </button>
+        <button type="button" title="上传文件到当前目录" aria-label="上传文件" onClick={() => uploadInputRef.current?.click()} style={miniTextButtonStyle}>
+          上传
+        </button>
+        <button type="button" title="上传归档并解压（tar.gz / zip）" aria-label="上传归档并解压" onClick={() => archiveInputRef.current?.click()} style={miniTextButtonStyle}>
+          解压
+        </button>
+        <input
+          ref={uploadInputRef}
+          type="file"
+          multiple
+          style={{ display: "none" }}
+          onChange={(event) => handleUploadFiles(event.target.files)}
+        />
+        <input
+          ref={archiveInputRef}
+          type="file"
+          accept=".tar.gz,.tgz,.zip"
+          style={{ display: "none" }}
+          onChange={(event) => handleUploadArchive(event.target.files)}
+        />
       </div>
 
       <div
@@ -342,6 +452,17 @@ export default function FilePanel({ termId }: { termId: string | null }) {
 
           {dialog.kind === "preview" && (
             <div style={{ display: "grid", gap: "var(--wssh-space-2)" }}>
+              <div
+                style={{
+                  color: "var(--wssh-muted)",
+                  fontSize: "var(--wssh-text-xs)",
+                  fontFamily: "var(--wssh-font-mono)",
+                  wordBreak: "break-all",
+                }}
+              >
+                {dialog.entry.mode} · {dialog.entry.owner} · {dialog.entry.modified}
+                {dialog.result ? ` · ${formatFileSize(dialog.result.size_bytes)}` : ""}
+              </div>
               {dialog.loading && <div style={{ color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)" }}>读取中…</div>}
               {dialog.error && <div style={{ color: "var(--wssh-danger)", fontSize: "var(--wssh-text-xs)" }}>{dialog.error}</div>}
               {dialog.result && dialog.result.too_large && (
@@ -355,24 +476,55 @@ export default function FilePanel({ termId }: { termId: string | null }) {
                 </div>
               )}
               {dialog.result && !dialog.result.too_large && !dialog.result.binary && (
-                <pre
-                  style={{
-                    margin: 0,
-                    maxHeight: "55vh",
-                    overflow: "auto",
-                    padding: "var(--wssh-space-2)",
-                    background: "var(--wssh-surface-2)",
-                    border: "1px solid var(--wssh-line)",
-                    borderRadius: "var(--wssh-radius-sm)",
-                    fontFamily: "var(--wssh-font-mono)",
-                    fontSize: "var(--wssh-text-xs)",
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-all",
-                  }}
-                >
-                  {dialog.result.content}
-                </pre>
+                <>
+                  <textarea
+                    value={editContent}
+                    onChange={(event) => setEditContent(event.target.value)}
+                    spellCheck={false}
+                    rows={14}
+                    style={{
+                      width: "100%",
+                      minHeight: "160px",
+                      maxHeight: "50vh",
+                      overflow: "auto",
+                      resize: "vertical",
+                      padding: "var(--wssh-space-2)",
+                      background: "var(--wssh-surface-2)",
+                      color: "var(--wssh-fg)",
+                      border: "1px solid var(--wssh-line)",
+                      borderRadius: "var(--wssh-radius-sm)",
+                      fontFamily: "var(--wssh-font-mono)",
+                      fontSize: "var(--wssh-text-xs)",
+                      whiteSpace: "pre",
+                    }}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <button type="button" disabled={busy} onClick={handleSaveContent} style={primaryButtonStyle(busy)}>
+                      保存
+                    </button>
+                  </div>
+                </>
               )}
+              <div style={{ display: "flex", alignItems: "center", gap: "var(--wssh-space-2)" }}>
+                <input
+                  value={chmodMode}
+                  onChange={(event) => setChmodMode(event.target.value)}
+                  placeholder="权限如 644"
+                  style={{ ...textInputStyle, width: 96, padding: "var(--wssh-space-1)" }}
+                />
+                <label style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--wssh-muted)", fontSize: "var(--wssh-text-xs)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={chmodRecursive} onChange={(event) => setChmodRecursive(event.target.checked)} />
+                  递归
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || chmodMode.trim() === ""}
+                  onClick={handleChmod}
+                  style={miniTextButtonStyle}
+                >
+                  改权限
+                </button>
+              </div>
             </div>
           )}
         </FileDialogShell>

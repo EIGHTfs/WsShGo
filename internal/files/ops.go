@@ -5,11 +5,15 @@ package files
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -179,6 +183,120 @@ func (client *Client) Remove(targetPath string) error {
 	}
 	_, err := runCommand(client.sshClient, fmt.Sprintf("rm -rf -- %s", quotePath(cleanPath)))
 	return err
+}
+
+// WriteText 覆盖写入文本文件内容（走 stdin 管道，不把内容拼进命令字符串）。
+func (client *Client) WriteText(targetPath string, content string) error {
+	cleanPath := normalizePath(targetPath)
+	if cleanPath == "/" {
+		return fmt.Errorf("路径不能是根目录")
+	}
+	return client.writeStream(fmt.Sprintf("cat > %s", quotePath(cleanPath)), strings.NewReader(content))
+}
+
+// writeStream 在 SSH 上执行命令，把 reader 作为 stdin 写入。
+func (client *Client) writeStream(command string, reader io.Reader) error {
+	session, err := client.sshClient.NewSession()
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := session.Start(command); err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(stdin, reader)
+	closeErr := stdin.Close()
+	waitErr := session.Wait()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if waitErr != nil {
+		return fmt.Errorf("remote command failed: %w", waitErr)
+	}
+	return nil
+}
+
+// octalModePattern 校验权限字符串：只接受 3~4 位八进制数字。
+var octalModePattern = regexp.MustCompile(`^[0-7]{3,4}$`)
+
+// Chmod 修改文件权限；recursive 为真时递归。
+func (client *Client) Chmod(targetPath string, mode string, recursive bool) error {
+	if !octalModePattern.MatchString(mode) {
+		return fmt.Errorf("权限格式非法，需为 3~4 位八进制数字: %s", mode)
+	}
+	cleanPath := normalizePath(targetPath)
+	recursiveFlag := ""
+	if recursive {
+		recursiveFlag = "-R "
+	}
+	_, err := runCommand(
+		client.sshClient,
+		fmt.Sprintf("chmod %s-- %s %s", recursiveFlag, mode, quotePath(cleanPath)),
+	)
+	return err
+}
+
+// UploadFile 把 reader 流式写入目录下的指定文件名（不整包进内存）。
+func (client *Client) UploadFile(directoryPath string, fileName string, reader io.Reader) error {
+	cleanDirectory := normalizePath(directoryPath)
+	cleanName := sanitizeFileName(fileName)
+	if cleanName == "" {
+		return fmt.Errorf("文件名非法: %s", fileName)
+	}
+	destination := path.Join(cleanDirectory, cleanName)
+	return client.writeStream(fmt.Sprintf("cat > %s", quotePath(destination)), reader)
+}
+
+// sanitizeFileName 只保留单层文件名：去掉目录部分并拒绝空名/./..。
+func sanitizeFileName(name string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	if index := strings.LastIndex(trimmed, "/"); index >= 0 {
+		trimmed = trimmed[index+1:]
+	}
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return ""
+	}
+	return trimmed
+}
+
+// UploadArchive 上传归档（tar.gz / tgz / zip）到目录并解压，随后删除远端临时文件。
+func (client *Client) UploadArchive(directoryPath string, archiveName string, reader io.Reader) error {
+	cleanDirectory := normalizePath(directoryPath)
+	lowerName := strings.ToLower(archiveName)
+	isTar := strings.HasSuffix(lowerName, ".tar.gz") || strings.HasSuffix(lowerName, ".tgz")
+	isZip := strings.HasSuffix(lowerName, ".zip")
+	if !isTar && !isZip {
+		return fmt.Errorf("仅支持 .tar.gz / .tgz / .zip 归档: %s", archiveName)
+	}
+	tempName := ".wsshgo-upload-" + randomHex(8) + path.Ext(archiveName)
+	if err := client.UploadFile(cleanDirectory, tempName, reader); err != nil {
+		return err
+	}
+	tempPath := path.Join(cleanDirectory, tempName)
+	var extractError error
+	if isTar {
+		_, extractError = runCommand(client.sshClient, fmt.Sprintf("tar -xzf %s -C %s", quotePath(tempPath), quotePath(cleanDirectory)))
+	} else {
+		_, extractError = runCommand(client.sshClient, fmt.Sprintf("unzip -q -o %s -d %s", quotePath(tempPath), quotePath(cleanDirectory)))
+	}
+	_, _ = runCommand(client.sshClient, fmt.Sprintf("rm -f -- %s", quotePath(tempPath)))
+	return extractError
+}
+
+// randomHex 生成 n 字节随机数的十六进制串（归档临时文件名用）。
+func randomHex(byteLength int) string {
+	buffer := make([]byte, byteLength)
+	if _, err := rand.Read(buffer); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buffer)
 }
 
 // pathKind 是 statKind 的探测结果。

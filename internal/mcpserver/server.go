@@ -8,6 +8,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"wsshgo/internal/files"
+	"wsshgo/internal/sessionstore"
 	"wsshgo/internal/sshsvc"
 	"wsshgo/internal/terminal"
 	"wsshgo/internal/trace"
@@ -19,7 +21,7 @@ const traceQueryDefaultLimit = 50
 // NewHandler 创建 MCP Server 并返回一个可直接挂到 HTTP router 的 handler。
 // 工具底层直接调用 TerminalManager，与浏览器 WebSocket 共享同一套会话状态——
 // 这正是"AI 和人看同一块终端"的关键：两边操作的是同一个 termID 的同一条 PTY。
-func NewHandler(manager *terminal.TerminalManager, recorder *trace.Recorder) *server.StreamableHTTPServer {
+func NewHandler(manager *terminal.TerminalManager, recorder *trace.Recorder, store *sessionstore.Store) *server.StreamableHTTPServer {
 	mcpServer := server.NewMCPServer(
 		"wsshgo",
 		"0.1.0",
@@ -151,6 +153,166 @@ func NewHandler(manager *terminal.TerminalManager, recorder *trace.Recorder) *se
 		},
 	)
 
+	// 文件管理：与浏览器文件面板共用 internal/files 的同一套实现（SSH exec）。
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_list_files",
+			mcp.WithDescription("List a directory on the target host; returns JSON with path/parent/entries."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("Directory path; default is /.")),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			spec, err := findTargetSpec(store, stringArgument(arguments, "term_id"))
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			listing, err := files.List(spec, stringArgument(arguments, "path"))
+			if err != nil {
+				return mcp.NewToolResultError("list files failed: " + err.Error()), nil
+			}
+			encoded, err := json.Marshal(listing)
+			if err != nil {
+				return mcp.NewToolResultError("encode listing failed: " + err.Error()), nil
+			}
+			return mcp.NewToolResultText(string(encoded)), nil
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_read_file",
+			mcp.WithDescription("Read a text file on the target host (max 1MB; oversized or binary files are flagged, not returned)."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("File path."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				result, err := client.ReadText(stringArgument(arguments, "path"))
+				if err != nil {
+					return "", err
+				}
+				encoded, err := json.Marshal(result)
+				if err != nil {
+					return "", err
+				}
+				return string(encoded), nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_write_file",
+			mcp.WithDescription("Overwrite a text file on the target host."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("File path."), mcp.Required()),
+			mcp.WithString("content", mcp.Description("New file content."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			targetPath := stringArgument(arguments, "path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.WriteText(targetPath, stringArgument(arguments, "content")); err != nil {
+					return "", err
+				}
+				return "written: " + targetPath, nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_mkdir",
+			mcp.WithDescription("Create a directory on the target host (recursive)."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("Directory path."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			targetPath := stringArgument(arguments, "path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.Mkdir(targetPath); err != nil {
+					return "", err
+				}
+				return "created directory: " + targetPath, nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_touch",
+			mcp.WithDescription("Create an empty file on the target host if it does not exist."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("File path."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			targetPath := stringArgument(arguments, "path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.Touch(targetPath); err != nil {
+					return "", err
+				}
+				return "touched: " + targetPath, nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_rename",
+			mcp.WithDescription("Rename or move a file or directory on the target host."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("old_path", mcp.Description("Current path."), mcp.Required()),
+			mcp.WithString("new_path", mcp.Description("New path."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			oldPath := stringArgument(arguments, "old_path")
+			newPath := stringArgument(arguments, "new_path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.Rename(oldPath, newPath); err != nil {
+					return "", err
+				}
+				return "renamed: " + oldPath + " -> " + newPath, nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_delete",
+			mcp.WithDescription("Delete a file or directory (recursive) on the target host."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("Path to delete."), mcp.Required()),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			targetPath := stringArgument(arguments, "path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.Remove(targetPath); err != nil {
+					return "", err
+				}
+				return "deleted: " + targetPath, nil
+			})
+		},
+	)
+
+	mcpServer.AddTool(
+		mcp.NewTool("wssh_chmod",
+			mcp.WithDescription("Change file permissions on the target host (octal mode, e.g. 755)."),
+			mcp.WithString("term_id", mcp.Description("Target terminal id."), mcp.Required()),
+			mcp.WithString("path", mcp.Description("File or directory path."), mcp.Required()),
+			mcp.WithString("mode", mcp.Description("Octal permission mode, 3-4 digits."), mcp.Required()),
+			mcp.WithBoolean("recursive", mcp.Description("Apply recursively to a directory.")),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			arguments := request.GetArguments()
+			targetPath := stringArgument(arguments, "path")
+			return withFileClient(store, stringArgument(arguments, "term_id"), func(client *files.Client) (string, error) {
+				if err := client.Chmod(targetPath, stringArgument(arguments, "mode"), boolArgument(arguments, "recursive")); err != nil {
+					return "", err
+				}
+				return "chmod applied: " + targetPath, nil
+			})
+		},
+	)
+
 	// PoC 阶段允许非 localhost 的 DSH 客户端连接；生产应换成 token 鉴权。
 	return server.NewStreamableHTTPServer(mcpServer,
 		server.WithDisableLocalhostProtection(true),
@@ -171,4 +333,44 @@ func intArgument(arguments map[string]interface{}, key string, fallback int) int
 		return fallback
 	}
 	return int(value)
+}
+
+func boolArgument(arguments map[string]interface{}, key string) bool {
+	value, ok := arguments[key].(bool)
+	return ok && value
+}
+
+// findTargetSpec 用 sessionstore 里的凭据按 term_id 找到目标会话。
+func findTargetSpec(store *sessionstore.Store, termID string) (sshsvc.SessionSpec, error) {
+	if store == nil {
+		return sshsvc.SessionSpec{}, fmt.Errorf("session store not configured")
+	}
+	for _, session := range store.List() {
+		if session.TermID != termID {
+			continue
+		}
+		return sshsvc.SessionSpec{
+			Host: session.Host, Port: session.Port, Username: session.Username,
+			Password: session.Password, PrivateKeyPath: session.PrivateKeyPath, Term: session.Term,
+		}, nil
+	}
+	return sshsvc.SessionSpec{}, fmt.Errorf("session %s not found", termID)
+}
+
+// withFileClient 解析目标会话、建立 SSH 文件连接，再把工作结果包装成 MCP 文本结果。
+func withFileClient(store *sessionstore.Store, termID string, work func(client *files.Client) (string, error)) (*mcp.CallToolResult, error) {
+	spec, err := findTargetSpec(store, termID)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	client, err := files.Dial(spec)
+	if err != nil {
+		return mcp.NewToolResultError("connect target failed: " + err.Error()), nil
+	}
+	defer client.Close()
+	message, err := work(client)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	return mcp.NewToolResultText(message), nil
 }

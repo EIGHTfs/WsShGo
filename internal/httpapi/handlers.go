@@ -32,6 +32,14 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 		router.handleDeleteFile(responseWriter, request)
 	case request.URL.Path == "/api/files/content" && request.Method == http.MethodGet:
 		router.handleReadFileContent(responseWriter, request)
+	case request.URL.Path == "/api/files/content" && request.Method == http.MethodPut:
+		router.handleWriteFileContent(responseWriter, request)
+	case request.URL.Path == "/api/files/chmod" && request.Method == http.MethodPost:
+		router.handleChmod(responseWriter, request)
+	case request.URL.Path == "/api/files/upload" && request.Method == http.MethodPost:
+		router.handleUploadFile(responseWriter, request)
+	case request.URL.Path == "/api/files/upload-archive" && request.Method == http.MethodPost:
+		router.handleUploadArchive(responseWriter, request)
 	case request.URL.Path == "/api/files/download" && request.Method == http.MethodGet:
 		router.handleDownloadFile(responseWriter, request)
 	case request.URL.Path == "/api/files/mkdir" && request.Method == http.MethodPost:
