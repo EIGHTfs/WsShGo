@@ -691,7 +691,8 @@ export default function App() {
           <EmptyState onOpenConnection={() => setShowConnectionDialog(true)} onOpenTraces={() => setShowTraces(true)}
             onOpenSession={setActiveTermId} sessions={sessions} isNarrow={isNarrow} />
         )}
-        <BottomBar errorMessage={errorMessage} />
+        {/* 窄屏时收起底部状态栏，把空间让给终端与触摸按键栏。 */}
+        {!isNarrow && <BottomBar errorMessage={errorMessage} />}
         <ConnectionDialog open={showConnectionDialog} onClose={() => setShowConnectionDialog(false)}
           onSubmit={handleConnectionSubmit} errorMessage={errorMessage ?? ""} isNarrow={isNarrow} />
       </main>

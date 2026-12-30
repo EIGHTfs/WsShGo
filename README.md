@@ -101,6 +101,8 @@ curl -s -H 'Authorization: Bearer <token>' 'http://<主机IP>:8088/api/system/st
 | `WSSHGO_DATA_DIR` | `./data` | 数据目录（会话、轨迹、拦截规则） |
 | `WSSHGO_KEY_DIRS` | 空 | 私钥搜索目录，冒号分隔 |
 | `WSSHGO_WEB_DIR` | `./web/dist` | 前端构建产物目录 |
+| `WSSHGO_TRUST_LOOPBACK` | 关 | 设为 `1` 时本机回环（127.0.0.1）免令牌，供本机 MCP 与自检 |
+| `WSSHGO_PORTAL_AUTO_LOGIN` | 关 | 设为 `1` 时门户入口自动带令牌（SPK 启动脚本自动开启） |
 
 ## 文档索引
 

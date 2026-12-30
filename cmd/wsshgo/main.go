@@ -78,7 +78,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("init prefs store: %v", err)
 	}
-	router := httpapi.NewRouter(terminalManager, authManager, mcpHandler, traceRecorder, appConfig.DataDir, appConfig.WebDir, sessionStore, prefsStore, appConfig.PortalAutoLogin)
+	router := httpapi.NewRouter(terminalManager, authManager, mcpHandler, traceRecorder, appConfig.DataDir, appConfig.WebDir, sessionStore, prefsStore, appConfig.PortalAutoLogin, appConfig.TrustLoopback)
 
 	log.Printf("WsShGo PoC listening on %s (MCP at /mcp, trace at /api/traces)", appConfig.ListenAddr)
 	if err := http.ListenAndServe(appConfig.ListenAddr, router); err != nil {

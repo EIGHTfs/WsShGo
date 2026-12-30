@@ -26,6 +26,7 @@ const FALLBACK_PREFERENCES: Preferences = {
   text_stroke_enabled: false,
   text_stroke_color: "#000000",
   text_stroke_width: 1,
+  touch_keybar_mode: "auto",
 };
 
 type SessionEntry = StoredSession;
@@ -89,6 +90,14 @@ export function usePreferences(isAuthenticated: boolean) {
 
 // 启动时校验已保存的令牌；轮换后旧令牌失效时自动回到登录页。
 export function useTokenVerification(isAuthenticated: boolean, setIsAuthenticated: (value: boolean) => void) {
+  // 启动探测：没有令牌也试一次 /api/auth/verify——服务端开启本机回环免令牌时会直接放行。
+  useEffect(() => {
+    if (isAuthenticated) return;
+    verifyToken()
+      .then(() => setIsAuthenticated(true))
+      .catch(() => {});
+  }, [isAuthenticated, setIsAuthenticated]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
     verifyToken().catch(() => {

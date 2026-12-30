@@ -44,13 +44,11 @@ async function putJson<TResponse>(path: string, body: unknown): Promise<TRespons
 }
 
 // 校验当前令牌是否有效；用于已保存令牌的自动登录判断。
+// 无令牌也发请求：服务端开启本机回环免令牌时会返回 200，前端据此直接进入。
 export async function verifyToken(): Promise<void> {
   const token = getToken();
-  if (!token) {
-    throw new Error("no token");
-  }
   const response = await fetch(withVersion(`${API_BASE}/api/auth/verify`), {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!response.ok) {
     throw new Error("invalid token");

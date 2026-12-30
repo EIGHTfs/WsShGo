@@ -41,6 +41,8 @@ type Preferences struct {
 	TextStrokeColor string `json:"text_stroke_color"`
 	// TextStrokeWidth 是描边粗细（像素），0 表示无描边。
 	TextStrokeWidth float64 `json:"text_stroke_width"`
+	// TouchKeybarMode 控制触摸按键栏显示：auto=仅触摸设备、on=始终显示、off=隐藏。
+	TouchKeybarMode string `json:"touch_keybar_mode"`
 }
 
 // 背景模式常量：solid=纯色，image=上传图片，animated-gradient=渐变流光，animated-grid=网格流动。
@@ -76,6 +78,11 @@ const (
 	DefaultTextStrokeWidth   = 1.0
 	// 默认描边色用近黑，配合浅色文字在深色背景上有轮廓感。
 	DefaultTextStrokeColor   = "#000000"
+	// 触摸按键栏显示模式：auto 只在触摸设备显示，on 始终显示，off 始终隐藏。
+	TouchKeybarModeAuto = "auto"
+	TouchKeybarModeOn   = "on"
+	TouchKeybarModeOff  = "off"
+	DefaultTouchKeybarMode = TouchKeybarModeAuto
 )
 
 // Default 返回默认偏好。
@@ -91,6 +98,7 @@ func Default() Preferences {
 		TextColor:         "",
 		TextStrokeColor:   DefaultTextStrokeColor,
 		TextStrokeWidth:   DefaultTextStrokeWidth,
+		TouchKeybarMode:   DefaultTouchKeybarMode,
 	}
 }
 
@@ -182,6 +190,11 @@ func (preferences Preferences) normalize() Preferences {
 		preferences.TextStrokeColor = DefaultTextStrokeColor
 	}
 	preferences.TextStrokeWidth = clampFloat(preferences.TextStrokeWidth, MinTextStrokeWidth, MaxTextStrokeWidth)
+	switch preferences.TouchKeybarMode {
+	case TouchKeybarModeAuto, TouchKeybarModeOn, TouchKeybarModeOff:
+	default:
+		preferences.TouchKeybarMode = DefaultTouchKeybarMode
+	}
 	return preferences
 }
 

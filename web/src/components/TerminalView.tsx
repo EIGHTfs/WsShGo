@@ -6,6 +6,7 @@ import { getToken } from "../core/auth";
 import { connectTerminalWS } from "../core/terminal";
 import { resolveFontFamily } from "../core/appearance";
 import type { Preferences } from "../core/types";
+import TouchKeyBar from "./TouchKeyBar";
 
 const TERMINAL_CURSOR_BLINK = true;
 // 终端必须用等宽字体：读 --wssh-font（无衬线）会让 xterm 字符宽度算错、字被拉散。
@@ -109,6 +110,18 @@ function TerminalBackground({ preferences }: { preferences: Preferences }) {
   );
 }
 
+// 触摸设备判断：pointer: coarse（手机/平板）。桌面保持隐藏触摸按键栏。
+function useIsTouchDevice(): boolean {
+  const [isTouchDevice, setIsTouchDevice] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse)");
+    const handleChange = () => setIsTouchDevice(query.matches);
+    query.addEventListener("change", handleChange);
+    return () => query.removeEventListener("change", handleChange);
+  }, []);
+  return isTouchDevice;
+}
+
 export type TerminalViewProps = {
   termId: string | null;
   preferences: Preferences;
@@ -119,6 +132,7 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
   // 持有实例引用，偏好滑块变化时无需重建 WS 就能实时更新 xterm 选项。
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddonType | null>(null);
+  const isTouchDevice = useIsTouchDevice();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -126,10 +140,8 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
       return;
     }
 
-    const token = getToken();
-    if (!token) {
-      return;
-    }
+    // 令牌可为空：服务端开启本机回环免令牌时，没有令牌也能连上终端。
+    const token = getToken() ?? "";
 
     const terminal = new Terminal({
       fontFamily: resolveFontFamily(preferences.font_family),
@@ -269,19 +281,33 @@ export default function TerminalView({ termId, preferences }: TerminalViewProps)
     terminal.options.theme = buildTerminalTheme(preferences);
   }, [preferences.text_color, preferences.text_color_override_ansi]);
 
+  // 触摸按键栏：auto 只在触摸设备显示；on/off 由设置强制。
+  const showKeyBar = preferences.touch_keybar_mode === "on"
+    || (preferences.touch_keybar_mode !== "off" && isTouchDevice);
+
   return (
     <div
       className="terminal-view"
-      style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "var(--wssh-bg)" }}
+      style={{
+        display: "grid",
+        gridTemplateRows: showKeyBar ? "1fr auto" : "1fr",
+        width: "100%",
+        height: "100%",
+        minHeight: 0,
+        background: "var(--wssh-bg)",
+      }}
     >
-      <TerminalBackground preferences={preferences} />
-      <div
-        ref={containerRef}
-        // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
-        // 不裁剪会溢出容器、覆盖右侧系统面板。
-        // 内层容器透明，让 TerminalBackground 透出；xterm canvas 已开 allowTransparency。
-        style={{ position: "absolute", inset: 0, overflow: "hidden", background: "transparent" }}
-      />
+      <div style={{ position: "relative", minHeight: 0, overflow: "hidden" }}>
+        <TerminalBackground preferences={preferences} />
+        <div
+          ref={containerRef}
+          // overflow:hidden 是 xterm 官方要求：长命令行 white-space:pre 不换行，
+          // 不裁剪会溢出容器、覆盖右侧系统面板。
+          // 内层容器透明，让 TerminalBackground 透出；xterm canvas 已开 allowTransparency。
+          style={{ position: "absolute", inset: 0, overflow: "hidden", background: "transparent" }}
+        />
+      </div>
+      {showKeyBar && <TouchKeyBar terminalRef={terminalRef} />}
     </div>
   );
 }

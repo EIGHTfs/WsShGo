@@ -30,7 +30,7 @@ var allowedImageExtensions = map[string]string{
 
 // handleGetPrefs 读取外观偏好（前端启动时消费，据此渲染设置面板与终端）。
 func (router *Router) handleGetPrefs(responseWriter http.ResponseWriter, request *http.Request) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -43,7 +43,7 @@ func (router *Router) handleGetPrefs(responseWriter http.ResponseWriter, request
 
 // handlePutPrefs 保存外观偏好；数值范围在 Store.Save 内钳制，未知枚举退回默认。
 func (router *Router) handlePutPrefs(responseWriter http.ResponseWriter, request *http.Request) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -76,7 +76,7 @@ func (router *Router) handleUploadBackground(responseWriter http.ResponseWriter,
 
 // handleUpload 是字体与背景上传的公共实现：鉴权 → 扩展名白名单 → 大小上限 → 随机文件名落盘。
 func (router *Router) handleUpload(responseWriter http.ResponseWriter, request *http.Request, allowedExtensions map[string]string, directory string, urlPrefix string) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}

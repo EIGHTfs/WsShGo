@@ -118,6 +118,8 @@ export interface Preferences {
   text_stroke_color: string;
   // 描边粗细（px，0–2）；0 表示无描边
   text_stroke_width: number;
+  // 触摸按键栏显示：auto 仅触摸设备 / on 始终显示 / off 隐藏
+  touch_keybar_mode: string;
 }
 
 // 上传响应，对应 POST /api/upload/font 与 /api/upload/background。

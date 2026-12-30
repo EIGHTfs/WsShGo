@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -68,6 +69,8 @@ type Router struct {
 	prefsStore  *prefs.Store
 	// portalAutoLogin 开启后，文档导航请求按「入口收敛」自动带上当前令牌（见 portal.go）。
 	portalAutoLogin bool
+	// trustLoopback 开启后，来自本机回环地址的请求免令牌访问（WSSHGO_TRUST_LOOPBACK=1）。
+	trustLoopback bool
 }
 
 // NewRouter 创建路由，mcpHandler 是 MCP Server 的 HTTP handler（挂在 /mcp）。
@@ -76,13 +79,33 @@ type Router struct {
 // store 提供会话元数据（含解密后的密码），供目标机系统信息采集使用。
 // prefsStore 提供外观偏好与上传字体/背景资源。
 // portalAutoLogin 开启「从群晖套件门户打开时自动携带令牌登录」的入口收敛。
-func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store, portalAutoLogin bool) *Router {
+// trustLoopback 开启后本机回环地址的请求免令牌（WSSHGO_TRUST_LOOPBACK=1）。
+func NewRouter(manager *terminal.TerminalManager, authManager *auth.Manager, mcpHandler http.Handler, recorder *trace.Recorder, diskPath string, webDir string, store *sessionstore.Store, prefsStore *prefs.Store, portalAutoLogin bool, trustLoopback bool) *Router {
 	// 嵌入的前端产物作为默认源；运行时显式设置 WSSHGO_WEB_DIR 时优先用外部目录。
 	embeddedDist, err := fs.Sub(web.DistFS, "dist")
 	if err != nil {
 		panic("embedded web/dist unavailable: " + err.Error())
 	}
-	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, embeddedFS: embeddedDist, store: store, prefsStore: prefsStore, portalAutoLogin: portalAutoLogin}
+	return &Router{manager: manager, authManager: authManager, mcpHandler: mcpHandler, recorder: recorder, diskPath: diskPath, webDir: webDir, embeddedFS: embeddedDist, store: store, prefsStore: prefsStore, portalAutoLogin: portalAutoLogin, trustLoopback: trustLoopback}
+}
+
+// isLoopbackRemoteAddress 判断请求是否来自本机回环地址。
+func isLoopbackRemoteAddress(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// authorizeRequest 判断请求是否通过鉴权：有效令牌，或开启回环信任且来源是本机。
+// 统一入口避免每个 handler 各写一遍 token 校验逻辑。
+func (router *Router) authorizeRequest(request *http.Request, token string) bool {
+	if router.authManager != nil && router.authManager.Verify(token) {
+		return true
+	}
+	return router.trustLoopback && isLoopbackRemoteAddress(request.RemoteAddr)
 }
 
 // serveFrontend 托管前端静态资源并做 SPA 回退。

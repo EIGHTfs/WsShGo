@@ -78,7 +78,7 @@ func (router *Router) ServeHTTP(responseWriter http.ResponseWriter, request *htt
 
 // handleVerifyToken 校验当前令牌是否有效（前端登录页用）。
 func (router *Router) handleVerifyToken(responseWriter http.ResponseWriter, request *http.Request) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -88,7 +88,7 @@ func (router *Router) handleVerifyToken(responseWriter http.ResponseWriter, requ
 // handleRotateToken 生成新令牌替换旧令牌；必须持有当前有效令牌才能调用。
 // 新令牌落盘，旧令牌立即失效；调用方拿到新令牌后需替换本地保存的令牌。
 func (router *Router) handleRotateToken(responseWriter http.ResponseWriter, request *http.Request) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -103,7 +103,7 @@ func (router *Router) handleRotateToken(responseWriter http.ResponseWriter, requ
 // handleCreateTerminal 建立一条新的 SSH 持久终端，返回 termID 供后续重连复用。
 func (router *Router) handleCreateTerminal(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -138,7 +138,7 @@ func (router *Router) handleCreateTerminal(responseWriter http.ResponseWriter, r
 // handleListTerminals 返回服务端持久化的会话列表，所有浏览器共享。
 func (router *Router) handleListTerminals(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -148,7 +148,7 @@ func (router *Router) handleListTerminals(responseWriter http.ResponseWriter, re
 // handleTerminalWebsocket 处理终端 WebSocket：先回放历史，再双向转发输入与输出。
 func (router *Router) handleTerminalWebsocket(responseWriter http.ResponseWriter, request *http.Request) {
 	token := request.URL.Query().Get("token")
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		http.Error(responseWriter, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -205,7 +205,7 @@ func tokenFromRequest(request *http.Request) string {
 // handleQueryTraces 按 term_id/actor/since 筛选轨迹，供人与 AI 查询操作历史。
 func (router *Router) handleQueryTraces(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -239,7 +239,7 @@ func (router *Router) handleQueryTraces(responseWriter http.ResponseWriter, requ
 // 前端初始页与连接后都用这一个端点，靠 term_id 分流，保持"前端纯消费"。
 func (router *Router) handleSystemStats(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -293,7 +293,7 @@ func (router *Router) collectRemoteStats(termID string) (systemstats.Snapshot, e
 // term_id 必填——文件管理只对已连接的主机有意义；path 缺省为根目录。
 func (router *Router) handleListFiles(responseWriter http.ResponseWriter, request *http.Request) {
 	token := tokenFromRequest(request)
-	if !router.authManager.Verify(token) {
+	if !router.authorizeRequest(request, token) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}

@@ -30,6 +30,9 @@ type Config struct {
 	// PortalAutoLogin 开启「从群晖套件门户打开时自动携带令牌登录」的入口收敛。
 	// 只有 SPK 的启动脚本会设置为 1；普通二进制与本地部署保持手动粘贴令牌。
 	PortalAutoLogin bool
+	// TrustLoopback 开启后，来自本机回环地址（127.0.0.1 / ::1）的请求免令牌访问。
+	// 供本机 MCP 客户端与自检脚本使用，默认关闭。
+	TrustLoopback bool
 }
 
 // Load 读取运行配置，未设置的地方用默认值补齐。
@@ -44,6 +47,8 @@ func Load() Config {
 		WebDir: os.Getenv("WSSHGO_WEB_DIR"),
 		// 套件门户打开自动带令牌；仅 SPK 启动脚本开启，普通部署保持手动令牌。
 		PortalAutoLogin: os.Getenv("WSSHGO_PORTAL_AUTO_LOGIN") == "1",
+		// 本机回环免令牌：供本机 MCP 客户端与自检使用，默认关闭。
+		TrustLoopback: os.Getenv("WSSHGO_TRUST_LOOPBACK") == "1",
 	}
 }
 

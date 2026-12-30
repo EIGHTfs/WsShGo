@@ -20,7 +20,7 @@ const maxUploadBytes = 1 << 30
 
 // authorizeFileRequest 校验令牌并按 term_id 解析目标会话；失败时已写好响应。
 func (router *Router) authorizeFileRequest(responseWriter http.ResponseWriter, request *http.Request) (sshsvc.SessionSpec, bool) {
-	if !router.authManager.Verify(tokenFromRequest(request)) {
+	if !router.authorizeRequest(request, tokenFromRequest(request)) {
 		writeJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return sshsvc.SessionSpec{}, false
 	}

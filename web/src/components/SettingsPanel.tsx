@@ -34,6 +34,13 @@ const BACKGROUND_MODES = [
   { value: "animated-grid", label: "网格流动" },
 ] as const;
 
+// 触摸按键栏显示模式：auto 仅触摸设备显示，on 始终显示，off 隐藏。
+const KEYBAR_MODES = [
+  { value: "auto", label: "自动" },
+  { value: "on", label: "显示" },
+  { value: "off", label: "隐藏" },
+] as const;
+
 // 可视化外观设置面板：所有调节实时生效并防抖保存到后端 JSON。
 export default function SettingsPanel({ preferences, onChange }: {
   preferences: Preferences;
@@ -122,6 +129,7 @@ export default function SettingsPanel({ preferences, onChange }: {
             text_stroke_enabled: false,
             text_stroke_color: "#000000",
             text_stroke_width: 1,
+            touch_keybar_mode: "auto",
           })}
           style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, background: "transparent", color: "var(--wssh-muted)", border: "1px solid var(--wssh-line)", borderRadius: "var(--wssh-radius-sm)", padding: "2px var(--wssh-space-2)", cursor: "pointer", fontSize: "var(--wssh-text-xs)" }}
         >
@@ -265,6 +273,31 @@ export default function SettingsPanel({ preferences, onChange }: {
               />
             </>
           )}
+        </Section>
+
+        {/* 触摸按键栏显示模式：auto 仅触摸设备、on 始终显示、off 隐藏 */}
+        <Section title="触摸按键栏">
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "var(--wssh-space-1)" }}>
+            {KEYBAR_MODES.map((mode) => (
+              <button
+                key={mode.value}
+                type="button"
+                onClick={() => update({ touch_keybar_mode: mode.value })}
+                style={{
+                  background: preferences.touch_keybar_mode === mode.value ? "var(--wssh-accent-soft)" : "transparent",
+                  color: preferences.touch_keybar_mode === mode.value ? "var(--wssh-accent)" : "var(--wssh-muted)",
+                  border: "1px solid var(--wssh-line)",
+                  borderRadius: "var(--wssh-radius-sm)",
+                  padding: "var(--wssh-space-2)",
+                  cursor: "pointer",
+                  font: "inherit",
+                  fontSize: "var(--wssh-text-xs)",
+                }}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
         </Section>
 
         {/* 背景区 */}
